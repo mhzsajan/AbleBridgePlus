@@ -213,6 +213,8 @@ class MCPServer:
         from MCP_Server.tools import live_show_bridge
         # v0.9.x: output-routing presets + AbleSet subscription helpers
         from MCP_Server.tools import output_routing, ableset_subscribe
+        # v0.9.x: read-only show preflight (show-readiness audit)
+        from MCP_Server.tools import preflight
 
         # Register all tool modules
         tool_modules = [
@@ -248,7 +250,9 @@ class MCPServer:
             # v0.9.0
             live_show_bridge,
             # v0.9.x: output-routing presets + AbleSet subscribe tools
-            output_routing, ableset_subscribe
+            output_routing, ableset_subscribe,
+            # v0.9.x: read-only show-readiness audit
+            preflight
         ]
         
         adapter = _FastMCPAdapter(self.tool_registry)
