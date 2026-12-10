@@ -147,27 +147,40 @@ def register_tools(mcp):
                      "selection by name, so every version bump changes it."
                      .format(EXPECTED_SCRIPT_FOLDER))
 
-        # 4. M4L bridge (optional feature)
+        # 4. M4L bridge (optional feature - and not shipped in this build)
+        from MCP_Server.connections.m4l import (
+            M4L_DEVICE_DIR, m4l_device_files, m4l_unavailable_result,
+        )
+        device_files = m4l_device_files()
         m4l = state.m4l_connection
-        if m4l is not None:
-            try:
-                # `x or True` is unconditionally True, so this check reported a
-                # healthy bridge even with no socket, telling a user chasing
-                # dead M4L devices that everything was fine.
-                connected = bool(getattr(m4l, "sock", None)) or \
-                    bool(getattr(m4l, "_connected", False))
-                _add("m4l_bridge", connected,
-                     ("connected — send {0}/recv {1} (only needed for M4L-device "
-                      "features)".format(getattr(m4l, "send_port", "?"),
-                                         getattr(m4l, "recv_port", "?"))
-                      if connected else
-                      "not connected (M4L-device features unavailable)"),
-                     None if connected else
-                     "Expected if you do not use Max for Live devices. If you "
-                     "DO use them, check the AbleBridgePlus Max device is loaded.")
-            except Exception as e:
-                _add("m4l_bridge", False, str(e),
-                     "Ignore if you do not use Max for Live devices.")
+        connected = bool(m4l is not None and (
+            getattr(m4l, "sock", None) or
+            getattr(m4l, "_connected", False)))
+        if connected:
+            _add("m4l_bridge", True,
+                 "connected - send {0}/recv {1} (device: {2}; only needed for "
+                 "M4L-device features)".format(
+                     getattr(m4l, "send_port", "?"),
+                     getattr(m4l, "recv_port", "?"),
+                     ", ".join(device_files) or "loaded from outside this repo"),
+                 None)
+        elif not device_files:
+            # Unambiguous diagnosis: there is no device binary to load, so the
+            # bridge cannot connect no matter what Ableton is doing.
+            _add("m4l_bridge", False,
+                 "not connected - the M4L device file is absent: {0} contains "
+                 "no .amxd (M4L_Device/ ships only a README in this build), so "
+                 "the bridge cannot connect and M4L-only tools report "
+                 "'unavailable'.".format(M4L_DEVICE_DIR),
+                 m4l_unavailable_result()["fix"])
+        else:
+            _add("m4l_bridge", False,
+                 "not connected - device file present ({0}) but nothing is "
+                 "answering on its UDP ports (M4L-device features "
+                 "unavailable)".format(", ".join(device_files)),
+                 "Expected if you do not use Max for Live devices. If you DO "
+                 "use them, load {0} on any track and free UDP 9878/9879."
+                 .format(", ".join(device_files)))
 
         # 4. Browser cache freshness
         with state.browser_cache_lock:

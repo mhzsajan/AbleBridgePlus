@@ -3,17 +3,84 @@
 import socket
 import json
 import logging
+import os
 import time
 import threading
 import uuid
 import base64
 import struct
 from dataclasses import dataclass, field
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 import MCP_Server.state as state
 
 logger = logging.getLogger("AbletonBridge")
+
+
+# ---------------------------------------------------------------------------
+# Availability gate
+# ---------------------------------------------------------------------------
+# The M4L bridge device is optional and is NOT shipped in this build: the
+# repository's M4L_Device/ directory holds only a README, so the bridge can
+# never connect out of the box. Every M4L-only tool therefore degrades through
+# this one gate instead of leaking a UDP timeout from 1368 lines of handlers.
+M4L_DEVICE_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "M4L_Device",
+)
+
+M4L_DEVICE_ABSENT_REASON = (
+    "The AbleBridgePlus Max for Live device is not shipped in this build: "
+    "M4L_Device/ contains no .amxd file (only a README), so the M4L bridge "
+    "cannot connect and M4L-only tools cannot run."
+)
+M4L_DEVICE_ABSENT_FIX = (
+    "Add the AbleBridgePlus M4L device (.amxd) to M4L_Device/ in this "
+    "repository, then load it on any track in Ableton Live so it can talk to "
+    "UDP 9878/9879. Every non-M4L tool works without it."
+)
+M4L_NOT_RESPONDING_FIX = (
+    "Load the AbleBridgePlus M4L device (.amxd) on any track in Ableton Live "
+    "and keep UDP ports 9878 (send) and 9879 (receive) free."
+)
+
+# A probe costs a UDP round trip when a device file is present, so the verdict
+# is remembered briefly; M4L tools must not each pay for it.
+M4L_AVAILABILITY_TTL_SECONDS = 10.0
+
+
+class M4LUnavailable(RuntimeError):
+    """The optional Max for Live bridge cannot be used in this installation.
+
+    Deliberately NOT a ConnectionError: the shared handler treats
+    ConnectionError as a generic failure, while this must degrade to the
+    canonical ``{"status": "unavailable", ...}`` payload with no error log.
+    """
+
+    def __init__(self, reason: str, fix: str):
+        self.reason = reason
+        self.fix = fix
+        super().__init__(reason)
+
+    def to_dict(self) -> Dict[str, str]:
+        """The one structured payload every M4L tool returns."""
+        return {"status": "unavailable", "reason": self.reason, "fix": self.fix}
+
+
+def m4l_device_files() -> List[str]:
+    """Names of the .amxd bridge devices shipped with this build (usually none)."""
+    try:
+        return sorted(
+            name for name in os.listdir(M4L_DEVICE_DIR)
+            if name.lower().endswith(".amxd")
+        )
+    except OSError:
+        return []
+
+
+def m4l_device_present() -> bool:
+    """True only when an actual .amxd bridge device ships next to this server."""
+    return bool(m4l_device_files())
 
 
 @dataclass
@@ -670,11 +737,14 @@ class M4LConnection:
             )
 
 
-def get_m4l_connection() -> M4LConnection:
+def get_m4l_connection(probe_timeout: float = None) -> M4LConnection:
     """Get or create a connection to the M4L bridge device.
 
     Always attempts a fresh connection if the existing one is dead.
     Uses a cached ping result to avoid a full UDP round trip on every call.
+
+    ``probe_timeout`` overrides the per-ping timeout (seconds) for cheap
+    liveness checks; None keeps the historical default.
     """
     # If we have a connected instance, verify it still works
     if state.m4l_connection is not None and state.m4l_connection._connected:
@@ -684,7 +754,7 @@ def get_m4l_connection() -> M4LConnection:
             if state.m4l_ping_cache["result"]:
                 return state.m4l_connection
         # Cache expired or stale, do a live ping
-        if state.m4l_connection.ping():
+        if state.m4l_connection.ping(timeout=probe_timeout):
             state.m4l_ping_cache["result"] = True
             state.m4l_ping_cache["timestamp"] = now
             return state.m4l_connection
@@ -703,7 +773,7 @@ def get_m4l_connection() -> M4LConnection:
         )
 
     # Quick ping to verify the device is actually responding
-    if not state.m4l_connection.ping():
+    if not state.m4l_connection.ping(timeout=probe_timeout):
         logger.warning("M4L UDP sockets ready but bridge device is not responding.")
         # Keep the sockets open -- the device might be loaded later
         # Don't tear down, so the next call can retry the ping
@@ -714,6 +784,102 @@ def get_m4l_connection() -> M4LConnection:
 
     logger.info("M4L bridge connection established and verified.")
     return state.m4l_connection
+
+
+# Cached verdict of the availability probe: {"available": bool, "reason": str,
+# "fix": str} plus the time it was measured.
+_availability_cache: Dict[str, Any] = {"details": None, "timestamp": 0.0}
+_availability_lock = threading.Lock()
+
+
+def _check_m4l_availability() -> Dict[str, Any]:
+    """Measure whether the bridge can be used, without raising."""
+    if not m4l_device_present():
+        # Nothing to probe: no device file means no bridge, so skip the socket
+        # round trip entirely (which also keeps this cheap in tests and CI).
+        return {
+            "available": False,
+            "reason": M4L_DEVICE_ABSENT_REASON,
+            "fix": M4L_DEVICE_ABSENT_FIX,
+        }
+    try:
+        get_m4l_connection(probe_timeout=0.75)
+    except Exception as e:
+        return {
+            "available": False,
+            "reason": "The Max for Live bridge is not responding: {0}".format(e),
+            "fix": M4L_NOT_RESPONDING_FIX,
+        }
+    return {"available": True, "reason": "", "fix": ""}
+
+
+def _probe_m4l(force: bool = False) -> Dict[str, Any]:
+    """Return the cached availability verdict, re-measuring at most every TTL."""
+    with _availability_lock:
+        cached = _availability_cache["details"]
+        age = time.time() - _availability_cache["timestamp"]
+        if not force and cached is not None and age < M4L_AVAILABILITY_TTL_SECONDS:
+            return cached
+        details = _check_m4l_availability()
+        _availability_cache["details"] = details
+        _availability_cache["timestamp"] = time.time()
+        return details
+
+
+def reset_m4l_availability_cache():
+    """Forget the cached verdict (tests, or after installing the device)."""
+    with _availability_lock:
+        _availability_cache["details"] = None
+        _availability_cache["timestamp"] = 0.0
+
+
+def m4l_available(force_probe: bool = False) -> bool:
+    """True when the M4L bridge can actually serve requests right now."""
+    return bool(_probe_m4l(force=force_probe)["available"])
+
+
+def m4l_unavailable_result(
+    error: Optional[M4LUnavailable] = None,
+) -> Dict[str, str]:
+    """The canonical structured payload for an unusable M4L bridge.
+
+    Exactly three fields — ``status``, ``reason``, ``fix`` — so agents can
+    branch on ``status == "unavailable"`` instead of parsing prose.
+    """
+    if error is not None:
+        return error.to_dict()
+    details = _probe_m4l()
+    return {
+        "status": "unavailable",
+        "reason": details["reason"] or M4L_DEVICE_ABSENT_REASON,
+        "fix": details["fix"] or M4L_DEVICE_ABSENT_FIX,
+    }
+
+
+def require_m4l() -> M4LConnection:
+    """Return the bridge connection or raise :class:`M4LUnavailable`.
+
+    This is the single availability gate for M4L tools: it never returns a
+    dead connection and never raises a raw socket error.
+    """
+    details = _probe_m4l()
+    if not details["available"]:
+        raise M4LUnavailable(details["reason"], details["fix"])
+    try:
+        return get_m4l_connection()
+    except ConnectionError as e:
+        # The probe passed but the live handshake still failed: keep the same
+        # payload shape and cache the failure so callers fail fast.
+        error = M4LUnavailable(
+            "The Max for Live bridge stopped responding: {0}".format(e),
+            M4L_NOT_RESPONDING_FIX,
+        )
+        with _availability_lock:
+            _availability_cache["details"] = {
+                "available": False, "reason": error.reason, "fix": error.fix,
+            }
+            _availability_cache["timestamp"] = time.time()
+        raise error from e
 
 
 def _m4l_batch_set_params(
