@@ -72,13 +72,34 @@ track name while nothing was listening, and the audit still said `pass`.
   connection. The probe therefore tries a TCP connect first — a success proves
   something accepts connections on that port — and, when that fails, sends one
   tiny OSC `/ping` datagram on a *connected* UDP socket. The connected socket
-  turns an ICMP port-unreachable into `ConnectionRefusedError`, which is real
-  evidence that nothing is listening. It sends no other traffic.
+  turns an ICMP unreachable into `ECONNREFUSED`/`EPIPE`, which is real evidence
+  that nothing is listening. It sends no other traffic.
 - **Honest verdicts.** `reachable` = TCP accepted or a UDP reply arrived.
-  `unreachable` = the host refused (TCP RST and/or ICMP port-unreachable).
-  Everything else — timeouts, filtered ports, a UDP service that ignores
-  `/ping`, DNS/permission errors — is `unknown`, and `unknown` never changes
-  the overall verdict.
+  Everything else is classified by *what the error means*, not by whether a
+  packet came back:
+
+  | Evidence | Verdict |
+  |---|---|
+  | TCP connect accepted, or UDP reply | `reachable` |
+  | `ConnectionRefusedError` / `ECONNREFUSED` (61) | `unreachable` |
+  | `EHOSTUNREACH` (65) — no route to that host | `unreachable` |
+  | `ENETUNREACH` (51) — no route to that network | `unreachable` |
+  | `EPIPE` (32) on a connected UDP socket | `unreachable` |
+  | `socket.timeout` / `ETIMEDOUT` / `EAGAIN` / `EINPROGRESS` | `unknown` |
+  | `gaierror` / DNS failure | `unknown` |
+  | permission error (`EACCES`/`EPERM`) | `unknown` |
+  | anything unrecognised | `unknown` |
+
+  `EHOSTUNREACH`/`ENETUNREACH` are positive evidence that the address is not
+  on this network *right now* — exactly the warning an operator needs before
+  doors, and not the same thing as a device that is merely quiet.
+  `EPIPE` on a *connected* UDP socket means the kernel already received an
+  ICMP unreachable for an earlier datagram, so the path is known dead. A
+  timeout is deliberately **not** evidence: a healthy OSC service is allowed
+  to ignore `/ping`, and a filtered port looks identical, so silence stays
+  `unknown`. DNS and permission failures say something about the probe's
+  ability to resolve/open a socket, not about the device, so they also stay
+  `unknown`. `unknown` never changes the overall verdict.
 - **Mapping.** Any `unreachable` endpoint makes the check `warn` (never
   `fail`): a device can legitimately be powered off mid-rehearsal, but the
   operator should see it before doors. No declared endpoints => `pass` with a
@@ -92,8 +113,8 @@ track name while nothing was listening, and the audit still said `pass`.
   the right one. DNS resolution happens inside the OS resolver and is not
   bounded by the socket timeout (IP literals, the usual case on a rig, avoid
   this entirely). Firewalls that silently drop packets produce `unknown`, not
-  `unreachable`. The check never raises: every failure path degrades to
-  `unknown`.
+  `unreachable`. The check never raises: every failure path is classified,
+  defaulting to `unknown`.
 
 ### Other design notes
 - **Channel-level routing is not verified.** Live exposes

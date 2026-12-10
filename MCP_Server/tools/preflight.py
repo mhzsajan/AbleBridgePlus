@@ -98,6 +98,50 @@ _ENDPOINT_STATES = (REACHABLE, UNREACHABLE, UNKNOWN)
 # what (little) a UDP packet can prove.
 _OSC_PING = b"/ping\x00\x00\x00,\x00\x00\x00"
 
+# Error numbers that are *positive evidence* the address is not reachable now,
+# as opposed to "we did not hear back". They deserve a warning:
+#
+#   EHOSTUNREACH / ENETUNREACH  the kernel has no route to that host/network,
+#                               i.e. the device is not on this network at all.
+#   ECONNREFUSED                the host answered with a TCP RST: it is up, but
+#                               nothing is listening on that port.
+#   EPIPE                       on a *connected* UDP socket a write fails with
+#                               EPIPE after the kernel already received an ICMP
+#                               port/host-unreachable for an earlier datagram -
+#                               the same evidence as ECONNREFUSED, delivered
+#                               asynchronously.
+#
+# Deliberately NOT here: timeouts (ETIMEDOUT / socket.timeout / EAGAIN /
+# EINPROGRESS), DNS failures and permission errors. A timeout means "no
+# answer", and a healthy OSC service is allowed to ignore /ping, so silence is
+# not evidence. A DNS or permission failure says something about *our* ability
+# to look the address up or open a socket, not about the device. Those stay
+# ``unknown`` and never affect the verdict.
+_UNREACHABLE_ERRNO_LABELS: Dict[int, str] = {}
+for _errno_name, _errno_label in (
+        ("EHOSTUNREACH", "host unreachable"),
+        ("ENETUNREACH", "network unreachable"),
+        ("ECONNREFUSED", "connection refused"),
+        ("EPIPE", "broken pipe (icmp unreachable)")):
+    _errno_value = getattr(errno, _errno_name, None)
+    if _errno_value is not None:
+        _UNREACHABLE_ERRNO_LABELS[_errno_value] = _errno_label
+
+_DEFINITIVE_UNREACHABLE_ERRNOS = frozenset(_UNREACHABLE_ERRNO_LABELS)
+
+
+def _os_error_is_unreachable(error: OSError) -> bool:
+    """True when an OSError is evidence of an unreachable address."""
+    return getattr(error, "errno", None) in _DEFINITIVE_UNREACHABLE_ERRNOS
+
+
+def _os_error_reason(phase: str, error: OSError) -> str:
+    """Operator-facing reason for an errno that proves unreachability."""
+    label = _UNREACHABLE_ERRNO_LABELS.get(
+        getattr(error, "errno", None), "unreachable")
+    return "{0} {1} ({2})".format(phase, label, error)
+
+
 _BRACKETED_ENDPOINT_RE = re.compile(r"\[([^\[\]]+)\]")
 _IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 _HOSTNAME_RE = re.compile(
@@ -194,12 +238,19 @@ def _probe_endpoint(host: str, port: int,
       We therefore try a TCP connect first (a success is proof that something
       accepts connections on that port) and, when that fails, send one tiny
       OSC ``/ping`` on a *connected* UDP socket. With a connected socket the
-      kernel turns an ICMP port-unreachable into ``ConnectionRefusedError``,
-      which is real evidence that nothing is listening.
-    * Everything else degrades to ``unknown``: a timeout, a filtered port, or
-      a service that simply ignores ``/ping``. ``unknown`` never counts
-      against the show, because a rig may legitimately use UDP services that
-      do not reply.
+      kernel turns an ICMP unreachable into ``ECONNREFUSED``/``EPIPE``, which
+      is real evidence that nothing is listening.
+    * ``unreachable`` is reserved for positive evidence: a refusal/RST, or an
+      errno in ``_DEFINITIVE_UNREACHABLE_ERRNOS`` - on either phase -
+      meaning the kernel cannot route to the device (EHOSTUNREACH /
+      ENETUNREACH), the port is closed (ECONNREFUSED), or a connected UDP
+      socket already took an ICMP unreachable (EPIPE). A show rig that is not
+      even on this network is exactly what an operator needs to see.
+    * Everything else degrades to ``unknown``: timeouts (ETIMEDOUT,
+      socket.timeout, EAGAIN, EINPROGRESS), DNS failures, permission errors,
+      a filtered port, or a service that simply ignores ``/ping``. ``unknown``
+      never counts against the show, because a rig may legitimately use UDP
+      services that do not reply.
     """
     try:
         timeout = float(timeout)
@@ -216,6 +267,7 @@ def _probe_endpoint(host: str, port: int,
         return UNKNOWN, "address lookup failed ({0})".format(e)
 
     tcp_notes: List[str] = []
+    definitive_negative = False
     for family, socktype, proto, _canon, sockaddr in tcp_infos[:2]:
         sock = None
         try:
@@ -224,11 +276,16 @@ def _probe_endpoint(host: str, port: int,
             sock.connect(sockaddr)
             return REACHABLE, "tcp connect accepted"
         except ConnectionRefusedError:
+            definitive_negative = True
             tcp_notes.append("tcp refused")
         except socket.timeout:
             tcp_notes.append("tcp timed out")
         except OSError as e:
-            tcp_notes.append("tcp error ({0})".format(e))
+            if _os_error_is_unreachable(e):
+                definitive_negative = True
+                tcp_notes.append(_os_error_reason("tcp", e))
+            else:
+                tcp_notes.append("tcp error ({0})".format(e))
         finally:
             if sock is not None:
                 try:
@@ -243,7 +300,6 @@ def _probe_endpoint(host: str, port: int,
         return UNKNOWN, "{0}; udp lookup failed ({1})".format(tcp_reason, e)
 
     udp_notes: List[str] = []
-    definitive_negative = False
     for family, socktype, proto, _canon, sockaddr in udp_infos[:2]:
         sock = None
         try:
@@ -262,12 +318,9 @@ def _probe_endpoint(host: str, port: int,
         except socket.timeout:
             udp_notes.append("udp timed out")
         except OSError as e:
-            if getattr(e, "errno", None) == errno.ECONNREFUSED:
+            if _os_error_is_unreachable(e):
                 definitive_negative = True
-                udp_notes.append("udp icmp port unreachable")
-            elif getattr(e, "errno", None) in (errno.EHOSTUNREACH, errno.ENETUNREACH):
-                definitive_negative = True
-                udp_notes.append("host/network unreachable")
+                udp_notes.append(_os_error_reason("udp", e))
             else:
                 udp_notes.append("udp error ({0})".format(e))
         finally:
@@ -294,7 +347,6 @@ def _probe_safely(host: str, port: int, timeout: float) -> Tuple[str, str]:
     if state not in _ENDPOINT_STATES:
         return UNKNOWN, "probe returned an unexpected state ({0})".format(state)
     return state, str(reason)
-
 
 
 # ---------------------------------------------------------------------------

@@ -38,13 +38,23 @@ class FakeSocket:
             raise ConnectionRefusedError(errno.ECONNREFUSED, "connection refused")
         if behaviour == "timeout" and self.kind == "tcp":
             raise socket.timeout("timed out")
-        if behaviour == "unreachable":
+        if behaviour == "host-unreachable":
             raise OSError(errno.EHOSTUNREACH, "no route to host")
+        if behaviour == "net-unreachable":
+            raise OSError(errno.ENETUNREACH, "network is unreachable")
+        if behaviour == "would-block":
+            raise BlockingIOError(errno.EAGAIN, "resource temporarily unavailable")
         if behaviour == "denied":
             raise PermissionError(errno.EACCES, "operation not permitted")
         self.sockaddr = sockaddr
 
     def send(self, data):
+        behaviour = self.behaviour
+        if behaviour == "broken-pipe":
+            # What a connected UDP socket raises after an ICMP unreachable.
+            raise BrokenPipeError(errno.EPIPE, "broken pipe")
+        if behaviour == "would-block":
+            raise BlockingIOError(errno.EAGAIN, "resource temporarily unavailable")
         self.sent.append(data)
         return len(data)
 
@@ -139,6 +149,58 @@ def test_permission_error_degrades_to_unknown(monkeypatch):
 
     assert state == preflight.UNKNOWN
     assert "tcp error" in reason
+
+
+def test_host_unreachable_errno_is_unreachable(monkeypatch):
+    _install_fake_socket(monkeypatch, tcp="host-unreachable", udp="timeout")
+
+    state, reason = preflight._probe_endpoint("192.168.1.3", 2223, timeout=0.25)
+
+    assert state == preflight.UNREACHABLE
+    assert "host unreachable" in reason
+
+
+def test_network_unreachable_errno_is_unreachable(monkeypatch):
+    _install_fake_socket(monkeypatch, tcp="net-unreachable", udp="timeout")
+
+    state, reason = preflight._probe_endpoint("10.9.9.9", 7000, timeout=0.25)
+
+    assert state == preflight.UNREACHABLE
+    assert "network unreachable" in reason
+
+
+def test_broken_pipe_on_connected_udp_is_unreachable(monkeypatch):
+    _install_fake_socket(monkeypatch, tcp="refuse", udp="broken-pipe")
+
+    state, reason = preflight._probe_endpoint("192.168.1.3", 2223, timeout=0.25)
+
+    assert state == preflight.UNREACHABLE
+    assert "broken pipe" in reason
+
+
+def test_would_block_timeout_errno_stays_unknown(monkeypatch):
+    _install_fake_socket(monkeypatch, tcp="would-block", udp="would-block")
+
+    state, reason = preflight._probe_endpoint("192.168.1.3", 2223, timeout=0.25)
+
+    assert state == preflight.UNKNOWN
+    assert "udp error" in reason
+
+
+def test_real_world_no_route_plus_broken_pipe_warns(monkeypatch):
+    """The exact failure seen on the live show set must now warn, not shrug."""
+    _install_fake_socket(monkeypatch, tcp="host-unreachable", udp="broken-pipe")
+
+    state, reason = preflight._probe_endpoint("192.168.1.3", 2223, timeout=0.25)
+    assert state == preflight.UNREACHABLE
+    assert "host unreachable" in reason and "broken pipe" in reason
+
+    check = preflight._check_endpoint_reachability({
+        "tracks": [{"name": "FX DELAY +OSC [192.168.1.3:2223]"}],
+    })
+    assert check["status"] == "warn"
+    assert "192.168.1.3:2223" in check["detail"]
+    assert "unreachable" in check["detail"]
 
 
 def test_probe_never_uses_a_long_timeout(monkeypatch):
