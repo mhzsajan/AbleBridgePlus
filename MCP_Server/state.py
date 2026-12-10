@@ -116,8 +116,11 @@ class GlobalState:
         self.session = SessionState()
         self.performance = PerformanceState()
         
-        # Cache directory
-        self.cache_dir = os.path.join(os.path.expanduser("~"), ".ablebridge", "cache")
+        # Cache directory. ABLEBRIDGE_CACHE_DIR lets a test (or a second
+        # instance/profile) keep its cache somewhere other than the user's real
+        # ~/.ablebridge/cache — tests used to write to the live path directly.
+        self.cache_dir = os.environ.get("ABLEBRIDGE_CACHE_DIR") or os.path.join(
+            os.path.expanduser("~"), ".ablebridge", "cache")
         os.makedirs(self.cache_dir, exist_ok=True)
         
         # Load cached state if available

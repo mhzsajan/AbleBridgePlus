@@ -483,12 +483,15 @@ def test_stdio_stays_silent_for_notifications(monkeypatch):
     assert out.strip() == "", "answered a notification"
 
 
-def test_stdio_stdout_is_protocol_only(monkeypatch):
+def test_stdio_stdout_is_protocol_only(monkeypatch, tmp_path):
     """state.py used to print() a cache warning to stdout, which lands in the
     protocol stream and makes the client report the server as broken."""
     import MCP_Server.state as state_mod
 
-    cache = os.path.join(state_mod.GlobalState().cache_dir, "state.json")
+    # Keep this off the user's real ~/.ablebridge/cache: the test deliberately
+    # writes invalid JSON, and it used to leave the live cache corrupted.
+    monkeypatch.setenv("ABLEBRIDGE_CACHE_DIR", str(tmp_path))
+    cache = os.path.join(str(tmp_path), "state.json")
     with open(cache, "w", encoding="utf-8") as f:
         f.write("{ this is not valid json")
 

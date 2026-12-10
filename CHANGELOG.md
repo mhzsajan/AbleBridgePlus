@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"Ableton connection: …"`.
 
 ### Changed
+- `ABLEBRIDGE_CACHE_DIR` overrides the state cache location (default unchanged), so tests and
+  secondary instances no longer write to the live `~/.ablebridge/cache`.
 - `show_preflight` gained an active `endpoint_reachability` check (9 checks total): it probes
   endpoints declared in track names and reports `reachable` / `unreachable` / `unknown`. Route
   errors (`EHOSTUNREACH`, `ENETUNREACH`) and `EPIPE` on a connected UDP socket count as evidence
