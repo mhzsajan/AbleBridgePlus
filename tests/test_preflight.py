@@ -23,6 +23,25 @@ CONSISTENT_VERSIONS = {
 FRESH_CACHE = {"count": 900, "age_seconds": 30.0, "populating": False}
 
 
+@pytest.fixture(autouse=True)
+def no_network_probes(monkeypatch):
+    """Every preflight test must be offline: stub the endpoint probe.
+
+    The clean fixture set declares ``[192.168.1.3:2223]``, so without this the
+    reachability check would try a real socket. The returned list records the
+    probed addresses for tests that care.
+    """
+    calls = []
+
+    def fake_probe(host, port, timeout=preflight._PROBE_TIMEOUT_S):
+        calls.append((host, port))
+        return preflight.REACHABLE, "tcp connect accepted (stubbed)"
+
+    monkeypatch.setattr(preflight, "_probe_endpoint", fake_probe)
+    return calls
+
+
+
 class FakeAbleton:
     """Answers the fixed set of read commands preflight sends."""
 
@@ -136,12 +155,12 @@ def test_clean_session_is_pass(monkeypatch):
     report, fake = _report(monkeypatch)
 
     assert report["status"] == "pass"
-    assert report["counts"] == {"pass": 8, "warn": 0, "fail": 0}
+    assert report["counts"] == {"pass": 9, "warn": 0, "fail": 0}
     assert report["read_only"] is True
     assert [c["name"] for c in report["checks"]] == [
         "session_data", "group_track_devices", "output_routing",
-        "mute_solo_state", "external_integrations", "browser_cache",
-        "version_consistency", "session_content",
+        "mute_solo_state", "external_integrations", "endpoint_reachability",
+        "browser_cache", "version_consistency", "session_content",
     ]
     for item in report["checks"]:
         assert item["status"] == "pass", item
@@ -346,3 +365,130 @@ def test_one_unreadable_track_degrades_it_individually(monkeypatch):
     # A per-track failure is not a whole-session data failure.
     assert _check(report, "session_data")["status"] == "pass"
     assert report["unread_tracks"]
+
+
+# ---------------------------------------------------------------------------
+# Active endpoint reachability
+# ---------------------------------------------------------------------------
+
+def test_endpoint_reachability_passes_when_no_endpoints_declared(monkeypatch):
+    responses = _clean_responses()
+    responses[("get_all_tracks_info", None)]["tracks"][1]["name"] = "FX DELAY"
+
+    def boom(*args, **kwargs):
+        raise AssertionError("nothing should be probed")
+
+    monkeypatch.setattr(preflight, "_probe_endpoint", boom)
+    report, _ = _report(monkeypatch, responses)
+
+    check = _check(report, "endpoint_reachability")
+    assert check["status"] == "pass"
+    assert "nothing to probe" in check["detail"]
+    assert report["status"] == "pass"
+
+
+def test_endpoint_reachability_reports_a_live_endpoint(monkeypatch):
+    report, _ = _report(monkeypatch)
+
+    check = _check(report, "endpoint_reachability")
+    assert check["status"] == "pass"
+    assert "192.168.1.3:2223" in check["detail"]
+    assert "reachable" in check["detail"]
+    # external_integrations keeps its listing-only semantics.
+    assert "reachable" not in _check(report, "external_integrations")["detail"]
+
+
+def test_unreachable_endpoint_warns_but_never_fails(monkeypatch):
+    monkeypatch.setattr(
+        preflight, "_probe_endpoint",
+        lambda host, port, timeout=0.25: (
+            preflight.UNREACHABLE, "tcp refused; udp icmp port unreachable"))
+    report, _ = _report(monkeypatch)
+
+    check = _check(report, "endpoint_reachability")
+    assert check["status"] == "warn"
+    assert "192.168.1.3:2223" in check["detail"]
+    assert "unreachable" in check["detail"]
+    assert "udp icmp port unreachable" in check["detail"]
+    # A device switched off mid-session must not fail the whole audit.
+    assert report["status"] == "warn"
+    assert report["counts"]["fail"] == 0
+
+
+def test_inconclusive_udp_endpoint_is_unknown_not_a_warning(monkeypatch):
+    monkeypatch.setattr(
+        preflight, "_probe_endpoint",
+        lambda host, port, timeout=0.25: (
+            preflight.UNKNOWN, "unknown (udp, no reply expected); tcp refused"))
+    report, _ = _report(monkeypatch)
+
+    check = _check(report, "endpoint_reachability")
+    assert check["status"] == "pass"
+    assert "unknown (udp, no reply expected)" in check["detail"]
+    assert report["status"] == "pass"
+
+
+def test_probe_crash_degrades_to_unknown(monkeypatch):
+    def boom(host, port, timeout=0.25):
+        raise PermissionError("operation not permitted")
+
+    monkeypatch.setattr(preflight, "_probe_endpoint", boom)
+    report, _ = _report(monkeypatch)
+
+    check = _check(report, "endpoint_reachability")
+    assert check["status"] == "pass"
+    assert "unknown" in check["detail"]
+    assert "PermissionError" in check["detail"]
+    assert report["status"] == "pass"
+
+
+def test_probe_budget_is_respected(monkeypatch):
+    probed = []
+
+    def fake_probe(host, port, timeout=0.25):
+        probed.append((host, port))
+        return preflight.REACHABLE, "tcp connect accepted"
+
+    monkeypatch.setattr(preflight, "_probe_endpoint", fake_probe)
+    monkeypatch.setattr(preflight, "_probe_budget", lambda: 3)
+
+    tracks = [{"index": i, "name": "T{0} 10.0.0.{1}:{2}".format(i, i + 1, 7000 + i)}
+              for i in range(10)]
+    check = preflight._check_endpoint_reachability({"tracks": tracks})
+
+    assert check["status"] == "pass"
+    assert len(probed) == 3
+    assert "not probed (probe budget)" in check["detail"]
+    assert "10.0.0.4:7003" in check["detail"]
+
+
+def test_total_probe_time_budget_stops_a_slow_set(monkeypatch):
+    monkeypatch.setattr(preflight, "_probe_endpoint",
+                        lambda host, port, timeout=0.25: (
+                            preflight.UNKNOWN, "udp, no reply expected"))
+    tracks = [{"index": i, "name": "T{0} 10.0.1.{1}:{2}".format(i, i + 1, 8000 + i)}
+              for i in range(5)]
+
+    # A zero wall-clock budget means nothing is probed at all.
+    check = preflight._check_endpoint_reachability(
+        {"tracks": tracks, "probe_total_budget": 0.0})
+    assert check["status"] == "pass"
+    assert check["detail"].count("not probed (probe budget)") == 1
+
+
+def test_endpoint_check_still_runs_when_another_check_fails(monkeypatch):
+    responses = _clean_responses()
+    # Force output_routing to fail (stale target) while the endpoint is down.
+    responses[("get_track_routing", 1)] = {
+        "track_index": 1, "output_routing_type": "OLD FX Group",
+        "available_output_types": ["Main", "Ext. Out"],
+    }
+    monkeypatch.setattr(
+        preflight, "_probe_endpoint",
+        lambda host, port, timeout=0.25: (preflight.UNREACHABLE, "tcp refused"))
+    report, _ = _report(monkeypatch, responses)
+
+    assert _check(report, "output_routing")["status"] == "fail"
+    assert _check(report, "endpoint_reachability")["status"] == "warn"
+    assert report["status"] == "fail"
+
