@@ -35,9 +35,11 @@ class _FakeAbleton:
     def __init__(self, responses=None):
         self.responses = responses or {}
         self.calls = []
+        self.kwargs = []
 
-    def send_command(self, command_type, params=None):
+    def send_command(self, command_type, params=None, **kwargs):
         self.calls.append((command_type, dict(params or {})))
+        self.kwargs.append((command_type, dict(kwargs)))
         handler = self.responses.get(command_type)
         if handler is None:
             return {}
@@ -289,6 +291,22 @@ def test_set_track_send_rejects_any_index_when_no_return_tracks(monkeypatch):
     assert "no return tracks" in payload["message"]
     assert fake.commands() == ["get_session_info"]
     assert "set_track_send" not in fake.commands()
+
+
+def test_track_delay_probe_suppresses_error_log(monkeypatch, caplog):
+    """The expected capability failure must not be logged at ERROR level."""
+    fake = _FakeAbleton({
+        "get_track_delay": _raises(CommandError(DELAY_UNSUPPORTED_MESSAGE)),
+    })
+    tools = _load_tools(monkeypatch, fake)
+
+    with caplog.at_level(logging.DEBUG, logger="AbletonBridge"):
+        payload = json.loads(_run(tools["get_track_delay"], track_index=0))
+
+    assert payload["status"] == "unsupported"
+    probe_kwargs = [kw for cmd, kw in fake.kwargs if cmd == "get_track_delay"]
+    assert probe_kwargs and probe_kwargs[0].get("quiet_errors") is True
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
 if __name__ == "__main__":

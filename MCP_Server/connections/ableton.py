@@ -176,7 +176,8 @@ class AbletonConnection:
         self._recv_buffer = ""
         return self.connect()
 
-    def send_command(self, command_type: str, params: Dict[str, Any] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
+    def send_command(self, command_type: str, params: Dict[str, Any] = None, timeout: Optional[float] = None,
+                     quiet_errors: bool = False) -> Dict[str, Any]:
         """Send a command to Ableton and return the response.
 
         Includes automatic retry: if the first attempt fails due to a
@@ -239,7 +240,11 @@ class AbletonConnection:
                     if response.get("status") == "error":
                         # The handler raised, but the socket is still healthy:
                         # surface the error WITHOUT tearing the connection down.
-                        logger.error("Ableton error: %s", response.get('message'))
+                        # quiet_errors is for capability probes that are expected
+                        # to fail on some Live versions; the caller reports the
+                        # outcome, so an ERROR line here would be noise.
+                        log = logger.debug if quiet_errors else logger.error
+                        log("Ableton error: %s", response.get('message'))
                         raise CommandError(response.get("message", "Unknown error from Ableton"))
 
                     # Post-delay: let Ableton settle before the next command

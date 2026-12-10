@@ -52,7 +52,8 @@ def _track_delay_capability(ableton, track_index: int):
         return _TRACK_DELAY_SUPPORTED, None
     try:
         probe = ableton.send_command("get_track_delay",
-                                     {"track_index": track_index})
+                                     {"track_index": track_index},
+                                     quiet_errors=True)
     except CommandError as e:
         if not _is_track_delay_unsupported(str(e)):
             raise
