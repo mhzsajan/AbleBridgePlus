@@ -473,6 +473,45 @@ def _validate_index_allow_negative(value: Any, name: str = "index",
     return value
 
 
+def _validate_send_index(value: Any, return_track_count: int,
+                         return_track_names: Optional[List[str]] = None) -> int:
+    """Validate a track send index against the session's return tracks.
+
+    Every Live track has exactly one send per return track, so that count —
+    not an arbitrary maximum — is the real bound. Checking it locally keeps
+    Live's bare ``"Send index out of range"`` (raised only after the command
+    round-trip) from surfacing, and the optional names let the error say which
+    sends actually exist.
+
+    Args:
+        value: Send index to validate
+        return_track_count: Number of return tracks in the set
+        return_track_names: Optional return track names, in index order
+
+    Returns:
+        Validated send index
+
+    Raises:
+        ValidationError: If validation fails
+    """
+    _validate_index(value, "send_index")
+    if return_track_count <= 0:
+        raise ValidationError(
+            f"send_index {value} is invalid: this set has no return tracks, "
+            f"so no sends are available. Create a return track first")
+    if value >= return_track_count:
+        available = ""
+        if return_track_names:
+            available = " ({0} return tracks: {1})".format(
+                return_track_count,
+                ", ".join("{0}='{1}'".format(i, name)
+                          for i, name in enumerate(return_track_names)))
+        raise ValidationError(
+            f"send_index must be between 0 and {return_track_count - 1}"
+            f"{available}, got {value}")
+    return value
+
+
 def _validate_range(value: Any, name: str = "value", min_val: float = 0, max_val: float = 1) -> float:
     """Alias for validate_value: numeric range check."""
     return validate_value(value, min_val, max_val, name)

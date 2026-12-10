@@ -17,6 +17,7 @@ from MCP_Server.validation import (
     validate_automation_points,
     validate_parameters,
     validate_string,
+    _validate_send_index,
     ValidationError
 )
 
@@ -202,6 +203,37 @@ class TestString:
     def test_non_string_value(self):
         with pytest.raises(ValidationError):
             validate_string(123)
+
+
+class TestSendIndex:
+    """Tests for send index validation against the return track count."""
+
+    def test_valid_send_index(self):
+        assert _validate_send_index(0, 2) == 0
+        assert _validate_send_index(1, 2) == 1
+
+    def test_negative_send_index(self):
+        with pytest.raises(ValidationError) as exc:
+            _validate_send_index(-1, 2)
+        assert "non-negative" in str(exc.value)
+
+    def test_non_integer_send_index(self):
+        with pytest.raises(ValidationError):
+            _validate_send_index("0", 2)
+
+    def test_send_index_out_of_range_names_available_returns(self):
+        with pytest.raises(ValidationError) as exc:
+            _validate_send_index(5, 2, ["Reverb", "Delay"])
+        message = str(exc.value)
+        assert "between 0 and 1" in message
+        assert "0='Reverb'" in message
+        assert "1='Delay'" in message
+        assert "got 5" in message
+
+    def test_send_index_with_no_return_tracks(self):
+        with pytest.raises(ValidationError) as exc:
+            _validate_send_index(0, 0)
+        assert "no return tracks" in str(exc.value)
 
 
 if __name__ == '__main__':
