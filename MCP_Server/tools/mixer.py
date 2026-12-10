@@ -1,9 +1,89 @@
 """Mixer tool handlers for AbletonBridge."""
 import json
+import logging
+
 from mcp.server.fastmcp import Context
 from MCP_Server.tools._base import _tool_handler
-from MCP_Server.connections.ableton import get_ableton_connection
-from MCP_Server.validation import _validate_index, _validate_index_allow_negative, _validate_range, _validate_notes
+from MCP_Server.connections.ableton import get_ableton_connection, CommandError
+from MCP_Server.validation import (
+    _validate_index, _validate_index_allow_negative, _validate_range,
+    _validate_notes, _validate_send_index,
+)
+
+logger = logging.getLogger("AbletonBridge")
+
+# Tri-state capability cache for MixerDevice.track_delay:
+#   None  = not probed yet
+#   True  = this Live version exposes it (behaviour unchanged)
+#   False = it does not (Live 12.4.2), so tools report "unsupported"
+_TRACK_DELAY_SUPPORTED = None
+
+_TRACK_DELAY_WORKAROUND = "Set delay compensation in the Live UI (Track > Delay)"
+
+
+def _is_track_delay_unsupported(message: str) -> bool:
+    """True when a Live response means MixerDevice.track_delay is absent."""
+    text = (message or "").lower()
+    return "track_delay" in text or "track delay compensation" in text
+
+
+def _unsupported_delay_result(track_index: int) -> str:
+    """Structured, honest answer when the Live API has no track delay."""
+    return json.dumps({
+        "status": "unsupported",
+        "track_index": track_index,
+        "reason": ("Track delay compensation is not exposed by this Live "
+                   "version's Python API (MixerDevice.track_delay is missing "
+                   "in Live 12.4.2)."),
+        "workaround": _TRACK_DELAY_WORKAROUND,
+    })
+
+
+def _track_delay_capability(ableton, track_index: int):
+    """Return (supported, probe_result) for track delay compensation.
+
+    Probes at most once per process: on Live 12.4.2 every probe fails
+    identically, so repeating it would only spam the log. The read used to
+    detect the capability is also the value get_track_delay wants, so a
+    successful probe's result is returned instead of repeating the trip.
+    """
+    global _TRACK_DELAY_SUPPORTED
+    if _TRACK_DELAY_SUPPORTED is not None:
+        return _TRACK_DELAY_SUPPORTED, None
+    try:
+        probe = ableton.send_command("get_track_delay",
+                                     {"track_index": track_index})
+    except CommandError as e:
+        if not _is_track_delay_unsupported(str(e)):
+            raise
+        _TRACK_DELAY_SUPPORTED = False
+        logger.info("Track delay compensation unavailable in this Live "
+                    "version; reporting unsupported instead of retrying")
+        return False, None
+    _TRACK_DELAY_SUPPORTED = True
+    return True, probe
+
+
+def _arm_blocked_reason(track_info: dict) -> str:
+    """Explain why a track cannot be armed, or "" when it can."""
+    name = track_info.get("name", "?")
+    if track_info.get("is_group_track"):
+        return ("it is a group track ('{0}'), which has no armable input. "
+                "Arm one of its source tracks instead".format(name))
+    if not (track_info.get("is_audio_track") or track_info.get("is_midi_track")):
+        return ("it has no armable input ('{0}' is neither an audio nor a "
+                "MIDI track)".format(name))
+    return ""
+
+
+def _return_track_names(ableton) -> list:
+    """Return the set's return track names (best effort; [] on failure)."""
+    try:
+        info = ableton.send_command("get_return_tracks", {})
+        return [t.get("name", "?") for t in info.get("return_tracks", [])]
+    except Exception:
+        logger.debug("Could not read return track names", exc_info=True)
+        return []
 
 
 def register_tools(mcp):
@@ -19,6 +99,23 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         ableton = get_ableton_connection()
+        # Pre-flight: Live refuses group / input-less tracks with a bare
+        # "Track cannot be armed" after the round-trip, so name the reason
+        # locally. A failed lookup is advisory only: fall through and let
+        # Live answer the call itself.
+        try:
+            info = ableton.send_command("get_track_info",
+                                        {"track_index": track_index})
+        except Exception:
+            logger.debug("Arm pre-flight lookup failed for track %s",
+                         track_index, exc_info=True)
+            info = None
+        if info is not None:
+            reason = _arm_blocked_reason(info)
+            if reason:
+                raise ValueError(
+                    "track_index {0} cannot be armed: {1}".format(
+                        track_index, reason))
         result = ableton.send_command("set_track_arm", {
             "track_index": track_index,
             "arm": arm
@@ -61,6 +158,15 @@ def register_tools(mcp):
         _validate_index(send_index, "send_index")
         _validate_range(value, "value", 0.0, 1.0)
         ableton = get_ableton_connection()
+        # A track has exactly one send per return track, so the return count
+        # is the real bound. Checking it here avoids Live's bare
+        # "Send index out of range" after a pointless round-trip; names are
+        # fetched only when needed to make the error actionable.
+        session = ableton.send_command("get_session_info", {})
+        return_count = int(session.get("return_track_count", 0))
+        names = (_return_track_names(ableton)
+                 if 0 < return_count <= send_index else None)
+        _validate_send_index(send_index, return_count, names)
         result = ableton.send_command("set_track_send", {
             "track_index": track_index,
             "send_index": send_index,
@@ -108,7 +214,8 @@ def register_tools(mcp):
         """Set the track delay compensation in milliseconds.
 
         Note: unavailable on some Live versions (e.g. 12.4.2) whose Python API
-        does not expose MixerDevice.track_delay — the tool reports that clearly.
+        does not expose MixerDevice.track_delay — the tool then returns
+        {"status": "unsupported", ...} with a UI workaround instead of failing.
 
         Parameters:
         - track_index: The index of the track
@@ -116,6 +223,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         ableton = get_ableton_connection()
+        supported, _ = _track_delay_capability(ableton, track_index)
+        if not supported:
+            return _unsupported_delay_result(track_index)
         result = ableton.send_command("set_track_delay", {
             "track_index": track_index,
             "delay": delay,
@@ -128,14 +238,19 @@ def register_tools(mcp):
         """Get the track delay compensation value.
 
         Note: unavailable on some Live versions (e.g. 12.4.2) whose Python API
-        does not expose MixerDevice.track_delay — the tool reports that clearly.
+        does not expose MixerDevice.track_delay — the tool then returns
+        {"status": "unsupported", ...} with a UI workaround instead of failing.
 
         Parameters:
         - track_index: The index of the track
         """
         _validate_index(track_index, "track_index")
         ableton = get_ableton_connection()
-        result = ableton.send_command("get_track_delay", {"track_index": track_index})
+        supported, probe = _track_delay_capability(ableton, track_index)
+        if not supported:
+            return _unsupported_delay_result(track_index)
+        result = probe if probe is not None else ableton.send_command(
+            "get_track_delay", {"track_index": track_index})
         return json.dumps(result)
 
     @mcp.tool()
