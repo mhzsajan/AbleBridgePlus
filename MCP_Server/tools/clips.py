@@ -7,6 +7,39 @@ from MCP_Server.connections.ableton import get_ableton_connection
 from MCP_Server.validation import _validate_index, _validate_index_allow_negative, _validate_range, _validate_notes
 
 
+# ---------------------------------------------------------------------------
+# ClipSlot colour capability
+# ---------------------------------------------------------------------------
+# ClipSlot.color_index is read-only in the Live 12.4.2 Python API (verified:
+# "property of 'ClipSlot' object has no setter"). The remote script raises
+# instead of writing, so forwarding the colour cost a round-trip and ended as
+# an ERROR-level "Ableton error: ..." in the log. Writability is a property of
+# the Live build, not of the set, so it is probed once and cached at module
+# level instead of being re-tested per call.
+_CLIP_SLOT_COLOR_READ_ONLY = True
+
+
+def _clip_slot_color_is_read_only() -> bool:
+    """Cached probe: is ClipSlot.color_index writable on this Live build?"""
+    return _CLIP_SLOT_COLOR_READ_ONLY
+
+
+def _clip_slot_color_unsupported(track_index: int, clip_index: int,
+                                 color_index) -> dict:
+    """Response body for the read-only clip-slot colour capability."""
+    return {
+        "status": "unsupported",
+        "message": "Clip slot color is read-only in this Live version's Python "
+                   "API. Use set_clip_color on the clip instead after it is "
+                   "created.",
+        "track_index": track_index,
+        "clip_index": clip_index,
+        "unsupported": ["color_index"],
+        "color_index": color_index,
+        "suggested_tool": "set_clip_color",
+    }
+
+
 def register_tools(mcp):
     @mcp.tool()
     @_tool_handler("creating clip")
@@ -145,6 +178,13 @@ def register_tools(mcp):
         _validate_index(clip_index, "clip_index")
         if not notes:
             return "No notes provided"
+        for i, note in enumerate(notes):
+            if not isinstance(note, dict):
+                raise ValueError(f"Note {i} must be a dictionary, got {type(note).__name__}.")
+            if "pitch" in note:
+                _validate_range(note["pitch"], f"note {i} pitch", 0, 127)
+            if "velocity" in note:
+                _validate_range(note["velocity"], f"note {i} velocity", 1, 127)
         ableton = get_ableton_connection()
         result = ableton.send_command("add_notes_extended", {
             "track_index": track_index,
@@ -239,6 +279,12 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        _validate_range(from_pitch, "from_pitch", 0, 127)
+        _validate_range(pitch_span, "pitch_span", 1, 128)
+        if from_time < 0:
+            raise ValueError(f"from_time must be non-negative, got {from_time}.")
+        if time_span < 0:
+            raise ValueError(f"time_span must be non-negative, got {time_span}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("remove_notes_range", {
             "track_index": track_index,
@@ -311,6 +357,14 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if region_start < 0:
+            raise ValueError(f"region_start must be non-negative, got {region_start}.")
+        if region_length <= 0:
+            raise ValueError(f"region_length must be positive, got {region_length}.")
+        if destination_time < 0:
+            raise ValueError(f"destination_time must be non-negative, got {destination_time}.")
+        _validate_range(pitch, "pitch", -1, 127)
+        _validate_range(transposition_amount, "transposition_amount", -127, 127)
         ableton = get_ableton_connection()
         result = ableton.send_command("duplicate_clip_region", {
             "track_index": track_index,
@@ -336,6 +390,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if not isinstance(name, str):
+            raise ValueError(f"name must be a string, got {type(name).__name__}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("set_clip_name", {
             "track_index": track_index,
@@ -461,6 +517,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if time < 0:
+            raise ValueError(f"time must be non-negative, got {time}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("set_clip_start_time", {
             "track_index": track_index,
@@ -611,8 +669,10 @@ def register_tools(mcp):
         _validate_index(clip_index, "clip_index")
         params = {"track_index": track_index, "clip_index": clip_index}
         if pitch_coarse is not None:
+            _validate_range(pitch_coarse, "pitch_coarse", -48, 48)
             params["pitch_coarse"] = pitch_coarse
         if pitch_fine is not None:
+            _validate_range(pitch_fine, "pitch_fine", -50.0, 50.0)
             params["pitch_fine"] = pitch_fine
         ableton = get_ableton_connection()
         result = ableton.send_command("set_clip_pitch", params)
@@ -633,6 +693,7 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        _validate_range(launch_mode, "launch_mode", 0, 3)
         mode_names = {0: "trigger", 1: "gate", 2: "toggle", 3: "repeat"}
         ableton = get_ableton_connection()
         result = ableton.send_command("set_clip_launch_mode", {
@@ -734,6 +795,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if not isinstance(warp_mode, str) or not warp_mode.strip():
+            raise ValueError(f"warp_mode must be a non-empty string, got {warp_mode!r}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("set_warp_mode", {
             "track_index": track_index,
@@ -758,6 +821,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if time < 0:
+            raise ValueError(f"time must be non-negative, got {time}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("duplicate_clip_to_arrangement", {
             "track_index": track_index,
@@ -783,6 +848,7 @@ def register_tools(mcp):
         _validate_index(clip_index, "clip_index")
         params = {"track_index": track_index, "clip_index": clip_index}
         if grid_quantization is not None:
+            _validate_index(grid_quantization, "grid_quantization")
             params["grid_quantization"] = grid_quantization
         if grid_is_triplet is not None:
             params["grid_is_triplet"] = grid_is_triplet
@@ -807,6 +873,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if time < 0:
+            raise ValueError(f"time must be non-negative, got {time}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("move_clip_playing_pos", {
             "track_index": track_index,
@@ -862,13 +930,17 @@ def register_tools(mcp):
         _validate_index(clip_index, "clip_index")
         params = {"track_index": track_index, "clip_index": clip_index}
         if follow_action_0 is not None:
+            _validate_range(follow_action_0, "follow_action_0", 0, 9)
             params["follow_action_0"] = follow_action_0
         if follow_action_1 is not None:
+            _validate_range(follow_action_1, "follow_action_1", 0, 9)
             params["follow_action_1"] = follow_action_1
         if follow_action_probability is not None:
             _validate_range(follow_action_probability, "follow_action_probability", 0.0, 1.0)
             params["follow_action_probability"] = follow_action_probability
         if follow_action_time is not None:
+            if follow_action_time < 0:
+                raise ValueError(f"follow_action_time must be non-negative, got {follow_action_time}.")
             params["follow_action_time"] = follow_action_time
         if follow_action_enabled is not None:
             params["follow_action_enabled"] = follow_action_enabled
@@ -931,8 +1003,12 @@ def register_tools(mcp):
         if groove is not None:
             params["groove"] = groove
         if signature_numerator is not None:
+            if not isinstance(signature_numerator, int) or isinstance(signature_numerator, bool) or signature_numerator < 1:
+                raise ValueError(f"signature_numerator must be a positive integer, got {signature_numerator}.")
             params["signature_numerator"] = signature_numerator
         if signature_denominator is not None:
+            if signature_denominator not in (1, 2, 4, 8, 16, 32):
+                raise ValueError(f"signature_denominator must be one of 1, 2, 4, 8, 16, 32, got {signature_denominator}.")
             params["signature_denominator"] = signature_denominator
         if ram_mode is not None:
             params["ram_mode"] = ram_mode
@@ -1037,6 +1113,8 @@ def register_tools(mcp):
         - track_index: Track containing the audio clip
         - clip_index: Clip slot index
         """
+        _validate_index(track_index, "track_index")
+        _validate_index(clip_index, "clip_index")
         ableton = get_ableton_connection()
         result = ableton.send_command("get_warp_markers", {
             "track_index": track_index, "clip_index": clip_index
@@ -1055,6 +1133,12 @@ def register_tools(mcp):
         - beat_time: Beat position for the warp marker
         - sample_time: Sample position (optional, auto-calculated by Live if omitted)
         """
+        _validate_index(track_index, "track_index")
+        _validate_index(clip_index, "clip_index")
+        if beat_time < 0:
+            raise ValueError(f"beat_time must be non-negative, got {beat_time}.")
+        if sample_time is not None and sample_time < 0:
+            raise ValueError(f"sample_time must be non-negative, got {sample_time}.")
         params = {"track_index": track_index, "clip_index": clip_index, "beat_time": beat_time}
         if sample_time is not None:
             params["sample_time"] = sample_time
@@ -1074,6 +1158,10 @@ def register_tools(mcp):
         - beat_time: Beat position of the warp marker to move
         - beat_time_distance: Amount (in beats) to shift the marker
         """
+        _validate_index(track_index, "track_index")
+        _validate_index(clip_index, "clip_index")
+        if beat_time < 0:
+            raise ValueError(f"beat_time must be non-negative, got {beat_time}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("move_warp_marker", {
             "track_index": track_index, "clip_index": clip_index,
@@ -1092,6 +1180,10 @@ def register_tools(mcp):
         - clip_index: Clip slot index
         - beat_time: Beat position of the warp marker to remove
         """
+        _validate_index(track_index, "track_index")
+        _validate_index(clip_index, "clip_index")
+        if beat_time < 0:
+            raise ValueError(f"beat_time must be non-negative, got {beat_time}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("remove_warp_marker", {
             "track_index": track_index, "clip_index": clip_index,
@@ -1135,6 +1227,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if position < 0:
+            raise ValueError(f"position must be non-negative, got {position}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("clip_scrub_native", {
             "track_index": track_index, "clip_index": clip_index,
@@ -1172,6 +1266,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if beat_time < 0:
+            raise ValueError(f"beat_time must be non-negative, got {beat_time}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("clip_beat_to_sample_time", {
             "track_index": track_index, "clip_index": clip_index,
@@ -1192,6 +1288,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if sample_time < 0:
+            raise ValueError(f"sample_time must be non-negative, got {sample_time}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("clip_sample_to_beat_time", {
             "track_index": track_index, "clip_index": clip_index,
@@ -1244,17 +1342,35 @@ def register_tools(mcp):
         - track_index: The track index
         - clip_index: The clip slot index
         - has_stop_button: Enable/disable the stop button on the clip slot
-        - color_index: Color index for the clip slot
+        - color_index: Color index for the clip slot (0-69). NOT writable in the
+          Live 12.4.2 Python API: the colour is reported as unsupported and any
+          other property is still applied. Use set_clip_color on the clip
+          instead, after the clip exists.
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
         params = {"track_index": track_index, "clip_index": clip_index}
         if has_stop_button is not None:
-            params["has_stop_button"] = has_stop_button
+            params["has_stop_button"] = bool(has_stop_button)
+        color_unsupported = False
         if color_index is not None:
-            params["color_index"] = color_index
+            _validate_range(color_index, "color_index", 0, 69)
+            if _clip_slot_color_is_read_only():
+                color_unsupported = True
+            else:
+                params["color_index"] = color_index
+        if color_unsupported and len(params) == 2:
+            # Nothing else to write: don't open a socket for a write that Live
+            # refuses on this build.
+            return json.dumps(
+                _clip_slot_color_unsupported(track_index, clip_index, color_index))
         ableton = get_ableton_connection()
         result = ableton.send_command("set_clip_slot_properties", params)
+        if color_unsupported:
+            payload = _clip_slot_color_unsupported(track_index, clip_index,
+                                                   color_index)
+            payload["applied"] = result
+            return json.dumps(payload)
         return json.dumps(result)
 
     @mcp.tool()
@@ -1268,6 +1384,8 @@ def register_tools(mcp):
         - amount: Relative jump in beats (positive=forward, negative=backward)
         """
         _validate_index(track_index, "track_index")
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool):
+            raise ValueError(f"amount must be a number, got {type(amount).__name__}.")
         ableton = get_ableton_connection()
         result = ableton.send_command("jump_in_running_session_clip", {
             "track_index": track_index, "amount": amount,

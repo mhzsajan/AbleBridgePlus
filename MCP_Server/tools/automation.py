@@ -4,8 +4,118 @@ import math
 from typing import List, Dict, Optional
 from mcp.server.fastmcp import Context
 from MCP_Server.tools._base import _tool_handler
-from MCP_Server.connections.ableton import get_ableton_connection
+from MCP_Server.connections.ableton import CommandError, get_ableton_connection
 from MCP_Server.validation import _validate_index, _validate_range, _validate_automation_points, _reduce_automation_points
+
+
+# ---------------------------------------------------------------------------
+# Parameter-name guard
+# ---------------------------------------------------------------------------
+# The remote script resolves parameter names per call (mixer aliases first,
+# then every loaded device) and raises "Parameter '' not found" when handed a
+# blank name. That user mistake only surfaced after a full round-trip — and,
+# for create_track_automation, after an auto-checkpoint — and the connection
+# logged it at ERROR. Blank names are now rejected before the socket is opened.
+
+#: Mixer parameters the remote script always exposes on a regular track.
+_MIXER_PARAMETER_EXAMPLES = ("Volume", "Pan")
+
+#: Cap on the parameter list returned in an unknown-name error. Enough to be
+#: useful, small enough that a rack with thousands of parameters cannot bloat
+#: the response (or the round-trips used to build it).
+_MAX_LISTED_PARAMETERS = 60
+_MAX_LISTED_DEVICES = 8
+
+_PARAMETER_HINT = (
+    "Pass a mixer alias ('Volume', 'Pan', 'Send A', 'Send B', ...) or the exact, "
+    "case-insensitive name of a loaded device parameter. Call get_track_devices("
+    "track_index=...) to see what is loaded before automating it."
+)
+
+
+def _clean_parameter_name(parameter_name) -> Optional[str]:
+    """Return the stripped parameter name, or None when it cannot be used.
+
+    Non-strings are rejected rather than coerced: json True/1 would otherwise
+    reach Live as a name and fail there instead of here.
+    """
+    if not isinstance(parameter_name, str):
+        return None
+    name = parameter_name.strip()
+    return name or None
+
+
+def _blank_parameter_error(track_index: int, parameter_name=None) -> str:
+    """Structured error for a missing/blank parameter name. No Live call."""
+    return json.dumps({
+        "status": "error",
+        "error": "invalid_parameter_name",
+        "message": "parameter_name must be a non-empty string. "
+                   "Nothing was sent to Ableton.",
+        "track_index": track_index,
+        "parameter_name": parameter_name,
+        "hint": _PARAMETER_HINT,
+    })
+
+
+def _available_track_parameters(ableton, track_index: int) -> List[str]:
+    """Best-effort list of parameter names accepted on a track.
+
+    Only called on the error path (an unknown name), so the extra read-only
+    round-trips are paid once per mistake rather than on every automation
+    call. Never raises: an unreadable track just yields the mixer aliases and
+    the caller adds guidance.
+    """
+    names = list(_MIXER_PARAMETER_EXAMPLES)
+    try:
+        track_info = ableton.send_command("get_track_info",
+                                          {"track_index": track_index})
+    except Exception:
+        return names
+    if not isinstance(track_info, dict):
+        return names
+    devices = [d for d in track_info.get("devices", [])[:_MAX_LISTED_DEVICES]
+               if isinstance(d, dict)]
+    for position, device in enumerate(devices):
+        device_index = device.get("index", position)
+        try:
+            params = ableton.send_command("get_device_parameters", {
+                "track_index": track_index,
+                "device_index": device_index,
+            })
+        except Exception:
+            continue
+        if not isinstance(params, dict):
+            continue
+        for param in params.get("parameters", []):
+            name = param.get("name") if isinstance(param, dict) else None
+            if name and name not in names:
+                names.append(name)
+            if len(names) >= _MAX_LISTED_PARAMETERS:
+                return names
+    return names
+
+
+def _unknown_parameter_error(ableton, track_index: int, parameter_name: str) -> str:
+    """Structured error for a name Live could not resolve, listing what exists."""
+    available = _available_track_parameters(ableton, track_index)
+    payload = {
+        "status": "error",
+        "error": "unknown_parameter",
+        "message": "Parameter '{0}' not found on track {1}. Nothing was changed.".format(
+            parameter_name, track_index),
+        "track_index": track_index,
+        "parameter_name": parameter_name,
+        "hint": _PARAMETER_HINT,
+    }
+    if available:
+        payload["available_parameters"] = available
+    return json.dumps(payload)
+
+
+def _is_unknown_parameter(error: Exception) -> bool:
+    """True when the remote script's error means 'that name does not exist'."""
+    return "not found" in str(error).lower()
 
 
 def register_tools(mcp):
@@ -36,15 +146,23 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         _validate_automation_points(automation_points)
         automation_points = _reduce_automation_points(automation_points)
         ableton = get_ableton_connection()
-        result = ableton.send_command("create_clip_automation", {
-            "track_index": track_index,
-            "clip_index": clip_index,
-            "parameter_name": parameter_name,
-            "automation_points": automation_points
-        })
+        try:
+            result = ableton.send_command("create_clip_automation", {
+                "track_index": track_index,
+                "clip_index": clip_index,
+                "parameter_name": parameter_name,
+                "automation_points": automation_points
+            })
+        except CommandError as e:
+            if _is_unknown_parameter(e):
+                return _unknown_parameter_error(ableton, track_index, parameter_name)
+            raise
         pts = result.get("points_added", len(automation_points))
         return f"Created automation with {pts} points for parameter '{parameter_name}'"
 
@@ -64,6 +182,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         ableton = get_ableton_connection()
         result = ableton.send_command("get_clip_automation", {
             "track_index": track_index,
@@ -89,6 +210,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         ableton = get_ableton_connection()
         result = ableton.send_command("clear_clip_automation", {
             "track_index": track_index,
@@ -143,18 +267,29 @@ def register_tools(mcp):
 
         Parameters:
         - track_index: The index of the track
-        - parameter_name: Name of the parameter to automate (e.g., "Volume", "Pan")
+        - parameter_name: Name of the parameter to automate (e.g., "Volume", "Pan").
+          Must be non-empty; blank names are rejected without contacting Ableton.
         - automation_points: List of {time: float, value: float} dictionaries
         """
         _validate_index(track_index, "track_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         _validate_automation_points(automation_points)
         automation_points = _reduce_automation_points(automation_points)
         ableton = get_ableton_connection()
-        result = ableton.send_command("create_track_automation", {
-            "track_index": track_index,
-            "parameter_name": parameter_name,
-            "automation_points": automation_points,
-        })
+        try:
+            result = ableton.send_command("create_track_automation", {
+                "track_index": track_index,
+                "parameter_name": parameter_name,
+                "automation_points": automation_points,
+            })
+        except CommandError as e:
+            # Live resolves the name; "Parameter 'X' not found" is user input,
+            # not a broken connection, so answer with the names that do exist.
+            if _is_unknown_parameter(e):
+                return _unknown_parameter_error(ableton, track_index, parameter_name)
+            raise
         return f"Created track automation for '{parameter_name}' with {result.get('points_added', len(automation_points))} points"
 
     @mcp.tool()
@@ -176,7 +311,13 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         if start_time >= end_time:
-            return "Error: start_time must be less than end_time"
+            # Was returned as a plain string, which _tool_handler wrapped in a
+            # status "ok" envelope: an invalid range looked like success.
+            raise ValueError(
+                f"start_time ({start_time}) must be less than end_time ({end_time}).")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         ableton = get_ableton_connection()
         result = ableton.send_command("clear_track_automation", {
             "track_index": track_index,
@@ -206,6 +347,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
 
         # Get clip length
         ableton = get_ableton_connection()
@@ -290,6 +434,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         ableton = get_ableton_connection()
         result = ableton.send_command("clear_clip_envelope", {
             "track_index": track_index, "clip_index": clip_index,
@@ -328,6 +475,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         ableton = get_ableton_connection()
         result = ableton.send_command("get_clip_automation_value", {
             "track_index": track_index, "clip_index": clip_index,
@@ -349,6 +499,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         ableton = get_ableton_connection()
         result = ableton.send_command("get_clip_automation_hires", {
             "track_index": track_index, "clip_index": clip_index,
@@ -370,6 +523,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        parameter_name = _clean_parameter_name(parameter_name)
+        if parameter_name is None:
+            return _blank_parameter_error(track_index)
         ableton = get_ableton_connection()
         result = ableton.send_command("create_step_automation", {
             "track_index": track_index, "clip_index": clip_index,
