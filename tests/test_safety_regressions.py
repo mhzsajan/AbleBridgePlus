@@ -1021,3 +1021,99 @@ def test_doctor_m4l_check_is_not_hardcoded_healthy():
     src = inspect.getsource(doctor)
     assert 'getattr(m4l, "sock", None) or True' not in src, (
         "the M4L check cannot fail while it is `x or True`")
+
+
+# ---------------------------------------------------------------------------
+# 23. automation must never forward a blank parameter name
+# ---------------------------------------------------------------------------
+
+
+class _ToolRegistrar:
+    """Captures tools registered through the register_tools(mcp) pattern."""
+
+    def __init__(self):
+        self.tools = {}
+
+    def tool(self, *args, **kwargs):
+        name = kwargs.get("name")
+
+        def decorator(fn):
+            self.tools[name or fn.__name__] = fn
+            return fn
+
+        return decorator
+
+
+class _RecordingAbleton:
+    """Records commands, replays canned results, never opens a socket."""
+
+    def __init__(self, results=None, errors=None):
+        self.commands = []
+        self._results = results or {}
+        self._errors = errors or {}
+
+    def send_command(self, command_type, params=None):
+        self.commands.append((command_type, dict(params or {})))
+        if command_type in self._errors:
+            raise self._errors[command_type]
+        return self._results.get(command_type, {})
+
+
+def _register_with_fake(module, monkeypatch, ableton):
+    from MCP_Server.tools import studio_memory
+    monkeypatch.setattr(studio_memory, "journal_append", lambda *a, **k: None)
+    monkeypatch.setattr(_base, "_get_live_connection", lambda: None)
+    registrar = _ToolRegistrar()
+    module.register_tools(registrar)
+    monkeypatch.setattr(module, "get_ableton_connection", lambda: ableton)
+    return registrar.tools
+
+
+def _run_tool(tool, **kwargs):
+    return json.loads(
+        asyncio.new_event_loop().run_until_complete(tool(ctx=None, **kwargs)))
+
+
+def test_create_track_automation_rejects_blank_parameter_name(monkeypatch):
+    """The live sweep produced ``Ableton error: Parameter '' not found``: the
+    tool forwarded the empty name straight through. It is user input and must
+    be refused locally, before the round-trip."""
+    from MCP_Server.tools import automation
+
+    fake = _RecordingAbleton()
+    tool = _register_with_fake(automation, monkeypatch,
+                               fake)["create_track_automation"]
+
+    payload = _run_tool(tool, track_index=0, parameter_name="",
+                        automation_points=[{"time": 0, "value": 0.5}])
+
+    assert payload["status"] == "error", payload
+    assert payload["error"] == "invalid_parameter_name", payload
+    assert fake.commands == [], "empty parameter name reached Ableton"
+
+
+def test_set_clip_slot_properties_does_not_write_read_only_color(monkeypatch):
+    """The live sweep produced ``Clip slot color is read-only ...`` after a
+    wasted round-trip. The colour must be reported as unsupported and the rest
+    of the tool must keep working."""
+    from MCP_Server.tools import clips
+
+    fake = _RecordingAbleton()
+    tools = _register_with_fake(clips, monkeypatch, fake)
+
+    payload = _run_tool(tools["set_clip_slot_properties"], track_index=0,
+                        clip_index=0, color_index=12)
+
+    assert payload["status"] == "unsupported", payload
+    assert payload["suggested_tool"] == "set_clip_color", payload
+    assert fake.commands == [], "read-only colour write reached Ableton"
+
+    stop_payload = _run_tool(tools["set_clip_slot_properties"], track_index=0,
+                             clip_index=0, has_stop_button=False,
+                             color_index=12)
+    sent = [p for c, p in fake.commands if c == "set_clip_slot_properties"]
+    assert len(sent) == 1, fake.commands
+    assert "color_index" not in sent[0], sent
+    assert sent[0]["has_stop_button"] is False, sent
+    assert stop_payload["status"] == "unsupported", stop_payload
+
