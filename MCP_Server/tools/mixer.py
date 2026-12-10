@@ -3,6 +3,7 @@ import json
 import logging
 
 from mcp.server.fastmcp import Context
+from MCP_Server import capabilities
 from MCP_Server.tools._base import _tool_handler
 from MCP_Server.connections.ableton import get_ableton_connection, CommandError
 from MCP_Server.validation import (
@@ -12,31 +13,42 @@ from MCP_Server.validation import (
 
 logger = logging.getLogger("AbletonBridge")
 
-# Tri-state capability cache for MixerDevice.track_delay:
-#   None  = not probed yet
+# Mirror of the registry's verdict for MixerDevice.track_delay, kept as a
+# module-level tri-state for backwards compatibility (and because a direct
+# reset to None must force a re-probe):
+#   None  = no verdict taken yet
 #   True  = this Live version exposes it (behaviour unchanged)
 #   False = it does not (Live 12.4.2), so tools report "unsupported"
 _TRACK_DELAY_SUPPORTED = None
 
-_TRACK_DELAY_WORKAROUND = "Set delay compensation in the Live UI (Track > Delay)"
+# The text now lives in MCP_Server.capabilities; kept as an alias for callers
+# that imported it from here.
+_TRACK_DELAY_WORKAROUND = capabilities.TRACK_DELAY_WORKAROUND
 
 
 def _is_track_delay_unsupported(message: str) -> bool:
     """True when a Live response means MixerDevice.track_delay is absent."""
-    text = (message or "").lower()
-    return "track_delay" in text or "track delay compensation" in text
+    return capabilities.is_track_delay_unsupported(message)
 
 
 def _unsupported_delay_result(track_index: int) -> str:
     """Structured, honest answer when the Live API has no track delay."""
-    return json.dumps({
-        "status": "unsupported",
-        "track_index": track_index,
-        "reason": ("Track delay compensation is not exposed by this Live "
-                   "version's Python API (MixerDevice.track_delay is missing "
-                   "in Live 12.4.2)."),
-        "workaround": _TRACK_DELAY_WORKAROUND,
-    })
+    return json.dumps(
+        capabilities.unsupported_payload(capabilities.TRACK_DELAY,
+                                         track_index=track_index))
+
+
+def _probe_track_delay(ableton, track_index: int) -> capabilities.Capability:
+    """Measure track delay support, reusing the read as the probe's value."""
+    try:
+        probe = ableton.send_command("get_track_delay",
+                                     {"track_index": track_index},
+                                     quiet_errors=True)
+    except CommandError as e:
+        if not _is_track_delay_unsupported(str(e)):
+            raise
+        return capabilities.describe(capabilities.TRACK_DELAY)
+    return capabilities.Capability(capabilities.TRACK_DELAY, True, value=probe)
 
 
 def _track_delay_capability(ableton, track_index: int):
@@ -50,19 +62,19 @@ def _track_delay_capability(ableton, track_index: int):
     global _TRACK_DELAY_SUPPORTED
     if _TRACK_DELAY_SUPPORTED is not None:
         return _TRACK_DELAY_SUPPORTED, None
-    try:
-        probe = ableton.send_command("get_track_delay",
-                                     {"track_index": track_index},
-                                     quiet_errors=True)
-    except CommandError as e:
-        if not _is_track_delay_unsupported(str(e)):
-            raise
-        _TRACK_DELAY_SUPPORTED = False
+    # A caller resetting the module flag (tests) expects a fresh probe, so the
+    # registry's verdict must be forgotten too.
+    capabilities.reset(capabilities.TRACK_DELAY)
+    capability = capabilities.get(
+        capabilities.TRACK_DELAY,
+        probe=lambda: _probe_track_delay(ableton, track_index),
+    )
+    if not capability.supported:
         logger.info("Track delay compensation unavailable in this Live "
                     "version; reporting unsupported instead of retrying")
-        return False, None
-    _TRACK_DELAY_SUPPORTED = True
-    return True, probe
+    _TRACK_DELAY_SUPPORTED = capability.supported
+    return capability.supported, (capability.value if capability.supported
+                                  else None)
 
 
 def _arm_blocked_reason(track_info: dict) -> str:
