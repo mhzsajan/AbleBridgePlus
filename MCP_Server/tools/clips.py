@@ -2,6 +2,7 @@
 import json
 from typing import List, Dict, Union, Optional
 from mcp.server.fastmcp import Context
+from MCP_Server import capabilities
 from MCP_Server.tools._base import _tool_handler
 from MCP_Server.connections.ableton import get_ableton_connection
 from MCP_Server.validation import _validate_index, _validate_index_allow_negative, _validate_range, _validate_notes
@@ -14,14 +15,22 @@ from MCP_Server.validation import _validate_index, _validate_index_allow_negativ
 # "property of 'ClipSlot' object has no setter"). The remote script raises
 # instead of writing, so forwarding the colour cost a round-trip and ended as
 # an ERROR-level "Ableton error: ..." in the log. Writability is a property of
-# the Live build, not of the set, so it is probed once and cached at module
-# level instead of being re-tested per call.
-_CLIP_SLOT_COLOR_READ_ONLY = True
+# the Live build, not of the set, so it is registered once with the capability
+# registry instead of being re-tested per call.
+capabilities.register(
+    capabilities.CLIP_SLOT_COLOR,
+    capabilities.Capability(
+        capabilities.CLIP_SLOT_COLOR,
+        supported=False,
+        reason=capabilities.CLIP_SLOT_COLOR_REASON,
+        workaround=capabilities.CLIP_SLOT_COLOR_WORKAROUND,
+    ),
+)
 
 
 def _clip_slot_color_is_read_only() -> bool:
-    """Cached probe: is ClipSlot.color_index writable on this Live build?"""
-    return _CLIP_SLOT_COLOR_READ_ONLY
+    """Is ClipSlot.color_index writable on this Live build?"""
+    return not capabilities.is_supported(capabilities.CLIP_SLOT_COLOR)
 
 
 def _clip_slot_color_unsupported(track_index: int, clip_index: int,
@@ -29,9 +38,7 @@ def _clip_slot_color_unsupported(track_index: int, clip_index: int,
     """Response body for the read-only clip-slot colour capability."""
     return {
         "status": "unsupported",
-        "message": "Clip slot color is read-only in this Live version's Python "
-                   "API. Use set_clip_color on the clip instead after it is "
-                   "created.",
+        "message": capabilities.explanation(capabilities.CLIP_SLOT_COLOR),
         "track_index": track_index,
         "clip_index": clip_index,
         "unsupported": ["color_index"],

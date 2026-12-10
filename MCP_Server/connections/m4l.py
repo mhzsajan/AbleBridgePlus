@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Any, List, Optional
 
 import MCP_Server.state as state
+from MCP_Server import capabilities
 
 logger = logging.getLogger("AbletonBridge")
 
@@ -786,12 +787,9 @@ def get_m4l_connection(probe_timeout: float = None) -> M4LConnection:
     return state.m4l_connection
 
 
-# Cached verdict of the availability probe: {"available": bool, "reason": str,
-# "fix": str} plus the time it was measured.
-_availability_cache: Dict[str, Any] = {"details": None, "timestamp": 0.0}
-_availability_lock = threading.Lock()
-
-
+# Cached verdict of the availability probe lives in the capability registry
+# (``MCP_Server.capabilities``), which owns the one probe/cache mechanism for
+# this process. The TTL is passed on every lookup so it remains tunable.
 def _check_m4l_availability() -> Dict[str, Any]:
     """Measure whether the bridge can be used, without raising."""
     if not m4l_device_present():
@@ -813,24 +811,42 @@ def _check_m4l_availability() -> Dict[str, Any]:
     return {"available": True, "reason": "", "fix": ""}
 
 
+def _measure_m4l_capability() -> capabilities.Capability:
+    """Probe the bridge and wrap the verdict as a capability."""
+    details = _check_m4l_availability()
+    return capabilities.Capability(
+        capabilities.M4L_BRIDGE,
+        supported=bool(details["available"]),
+        reason=details["reason"],
+        workaround=details["fix"],
+    )
+
+
+# Registered as well as passed per call: other callers can ask the registry
+# about "m4l_bridge" by name without knowing this module's probe or that its
+# verdict ages out.
+capabilities.register(capabilities.M4L_BRIDGE, _measure_m4l_capability,
+                      ttl=M4L_AVAILABILITY_TTL_SECONDS)
+
+
 def _probe_m4l(force: bool = False) -> Dict[str, Any]:
     """Return the cached availability verdict, re-measuring at most every TTL."""
-    with _availability_lock:
-        cached = _availability_cache["details"]
-        age = time.time() - _availability_cache["timestamp"]
-        if not force and cached is not None and age < M4L_AVAILABILITY_TTL_SECONDS:
-            return cached
-        details = _check_m4l_availability()
-        _availability_cache["details"] = details
-        _availability_cache["timestamp"] = time.time()
-        return details
+    capability = capabilities.get(
+        capabilities.M4L_BRIDGE,
+        probe=_measure_m4l_capability,
+        ttl=M4L_AVAILABILITY_TTL_SECONDS,
+        refresh=force,
+    )
+    return {
+        "available": capability.supported,
+        "reason": capability.reason,
+        "fix": capability.workaround,
+    }
 
 
 def reset_m4l_availability_cache():
     """Forget the cached verdict (tests, or after installing the device)."""
-    with _availability_lock:
-        _availability_cache["details"] = None
-        _availability_cache["timestamp"] = 0.0
+    capabilities.reset(capabilities.M4L_BRIDGE)
 
 
 def m4l_available(force_probe: bool = False) -> bool:
@@ -874,11 +890,12 @@ def require_m4l() -> M4LConnection:
             "The Max for Live bridge stopped responding: {0}".format(e),
             M4L_NOT_RESPONDING_FIX,
         )
-        with _availability_lock:
-            _availability_cache["details"] = {
-                "available": False, "reason": error.reason, "fix": error.fix,
-            }
-            _availability_cache["timestamp"] = time.time()
+        capabilities.store(capabilities.Capability(
+            capabilities.M4L_BRIDGE,
+            supported=False,
+            reason=error.reason,
+            workaround=error.fix,
+        ))
         raise error from e
 
 
