@@ -4,6 +4,8 @@ import functools
 import json
 import logging
 
+from MCP_Server.connections.m4l import M4LUnavailable, m4l_unavailable_result
+
 logger = logging.getLogger("AbletonBridge")
 
 # Limits concurrent tool executions that use the Ableton TCP connection.
@@ -152,6 +154,8 @@ def _tool_handler(error_prefix: str):
     envelope. Returns that are already JSON (start with '{' or '[') pass through.
 
     Catches ValueError -> tool_error("Invalid input: ..."),
+    M4LUnavailable -> the canonical {"status": "unavailable", ...} payload
+    (a missing optional bridge is degraded functionality, not a crash),
     ConnectionError -> tool_error("M4L bridge not available: ..."),
     Exception -> tool_error("Error {prefix}: ...")
     """
@@ -230,6 +234,12 @@ def _tool_handler(error_prefix: str):
                         return result  # already structured JSON
                     return tool_success(result)
                 return result
+            except M4LUnavailable as e:
+                # A missing optional M4L bridge is a degraded feature, not a
+                # failure: return the one payload every M4L tool shares and
+                # keep it out of the error log.
+                logger.debug("M4L unavailable %s: %s", error_prefix, e)
+                return json.dumps(m4l_unavailable_result(e))
             except ValueError as e:
                 return tool_error(f"Invalid input: {e}")
             except ConnectionError as e:

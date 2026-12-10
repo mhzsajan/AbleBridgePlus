@@ -4,11 +4,14 @@ import time
 from typing import List, Dict, Any
 from mcp.server.fastmcp import Context
 from MCP_Server.tools._base import _tool_handler, _m4l_result
-from MCP_Server.connections.m4l import get_m4l_connection
+from MCP_Server.connections.m4l import require_m4l
 from MCP_Server.connections.ableton import get_ableton_connection
 from MCP_Server.validation import _validate_index, _validate_range
 
 
+# Every M4L tool goes through require_m4l(), never get_m4l_connection(): in a
+# build without the device file they all degrade to the same structured
+# {"status": "unavailable", "reason": ..., "fix": ...} payload.
 def register_tools(mcp):
 
     # ==========================================================================
@@ -24,7 +27,7 @@ def register_tools(mcp):
         device parameters via the Live Object Model (LOM). All standard MCP tools work
         without it; only the hidden-parameter tools require it.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("ping")
         data = _m4l_result(result)
         version = data.get("version", "unknown")
@@ -51,7 +54,7 @@ def register_tools(mcp):
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
 
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("discover_params", {
             "track_index": track_index,
             "device_index": device_index
@@ -78,7 +81,7 @@ def register_tools(mcp):
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
 
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_hidden_params", {
             "track_index": track_index,
             "device_index": device_index
@@ -129,7 +132,7 @@ def register_tools(mcp):
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             raise ValueError("value must be a number.")
 
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("set_hidden_param", {
             "track_index": track_index,
             "device_index": device_index,
@@ -193,7 +196,7 @@ def register_tools(mcp):
         # Send individual set_hidden_param commands with a small delay between
         # each to avoid overwhelming Ableton.  This is more reliable than the
         # base64-encoded batch OSC approach which can fail with long payloads.
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         ok_count = 0
         fail_count = 0
         errors = []
@@ -251,7 +254,7 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_automation_states", {
             "track_index": track_index,
             "device_index": device_index,
@@ -285,7 +288,7 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("discover_chains", {
             "track_index": track_index,
             "device_index": device_index,
@@ -315,7 +318,7 @@ def register_tools(mcp):
         _validate_index(device_index, "device_index")
         _validate_index(chain_index, "chain_index")
         _validate_index(chain_device_index, "chain_device_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_chain_device_params", {
             "track_index": track_index,
             "device_index": device_index,
@@ -350,7 +353,7 @@ def register_tools(mcp):
         _validate_index(chain_index, "chain_index")
         _validate_index(chain_device_index, "chain_device_index")
         _validate_index(parameter_index, "parameter_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("set_chain_device_param", {
             "track_index": track_index,
             "device_index": device_index,
@@ -385,7 +388,7 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_clip_notes_by_id", {
             "track_index": track_index,
             "clip_index": clip_index,
@@ -416,7 +419,7 @@ def register_tools(mcp):
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
         mods = json.loads(modifications) if isinstance(modifications, str) else modifications
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("modify_clip_notes", {
             "track_index": track_index,
             "clip_index": clip_index,
@@ -444,7 +447,7 @@ def register_tools(mcp):
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
         ids = json.loads(note_ids) if isinstance(note_ids, str) else note_ids
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("remove_clip_notes_by_id", {
             "track_index": track_index,
             "clip_index": clip_index,
@@ -477,7 +480,7 @@ def register_tools(mcp):
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
         _validate_index(chain_index, "chain_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_chain_mixing", {
             "track_index": track_index,
             "device_index": device_index,
@@ -508,7 +511,7 @@ def register_tools(mcp):
         _validate_index(device_index, "device_index")
         _validate_index(chain_index, "chain_index")
         props = json.loads(properties) if isinstance(properties, str) else properties
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("set_chain_mixing", {
             "track_index": track_index,
             "device_index": device_index,
@@ -545,7 +548,7 @@ def register_tools(mcp):
         _validate_index(device_index, "device_index")
         if action not in ("get_state", "save", "toggle"):
             return "action must be 'get_state', 'save', or 'toggle'"
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("device_ab_compare", {
             "track_index": track_index,
             "device_index": device_index,
@@ -584,7 +587,7 @@ def register_tools(mcp):
         _validate_index(clip_index, "clip_index")
         if action not in ("scrub", "stop_scrub"):
             return "action must be 'scrub' or 'stop_scrub'"
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("clip_scrub", {
             "track_index": track_index,
             "clip_index": clip_index,
@@ -614,7 +617,7 @@ def register_tools(mcp):
         - track_index: The index of the track
         """
         _validate_index(track_index, "track_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_split_stereo", {
             "track_index": track_index,
         })
@@ -638,7 +641,7 @@ def register_tools(mcp):
         - right: Right channel pan value (typically -1.0 to 1.0)
         """
         _validate_index(track_index, "track_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("set_split_stereo", {
             "track_index": track_index,
             "left": left,
@@ -674,7 +677,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("observe_property", {
             "lom_path": lom_path,
             "property_name": property_name,
@@ -697,7 +700,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("stop_observing", {
             "lom_path": lom_path,
             "property_name": property_name,
@@ -724,7 +727,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_observed_changes")
 
         data = _m4l_result(result)
@@ -780,7 +783,7 @@ def register_tools(mcp):
         _validate_index(device_index, "device_index")
         _validate_index(parameter_index, "parameter_index")
 
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("set_param_clean", {
             "track_index": track_index,
             "device_index": device_index,
@@ -818,7 +821,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("analyze_audio", {"track_index": track_index})
         data = _m4l_result(result)
         target = data.get("target_track_index", -1)
@@ -859,7 +862,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L Audio Effect device to be loaded on a track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("analyze_spectrum")
         data = _m4l_result(result)
 
@@ -899,7 +902,7 @@ def register_tools(mcp):
         Returns RMS levels, peak levels, 8-band spectrum, spectral centroid, and output
         meters for both source and analysis return tracks.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("analyze_cross_track", {
             "track_index": track_index,
             "wait_ms": wait_ms,
@@ -957,7 +960,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_app_version")
         data = _m4l_result(result)
         display = data.get("display", "Unknown")
@@ -987,7 +990,7 @@ def register_tools(mcp):
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
         _validate_index(chain_index, "chain_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("rack_insert_chain", {
             "track_index": track_index,
             "device_index": device_index,
@@ -1015,7 +1018,7 @@ def register_tools(mcp):
         _validate_index(device_index, "device_index")
         _validate_index(chain_index, "chain_index")
         _validate_index(target_index, "target_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("chain_insert_device_m4l", {
             "track_index": track_index,
             "device_index": device_index,
@@ -1043,7 +1046,7 @@ def register_tools(mcp):
         _validate_index(device_index, "device_index")
         _validate_index(chain_index, "chain_index")
         _validate_range(note, "note", 0, 127)
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("set_drum_chain_note", {
             "track_index": track_index,
             "device_index": device_index,
@@ -1069,7 +1072,7 @@ def register_tools(mcp):
         - track_index: The index of the track
         """
         _validate_index(track_index, "track_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_take_lanes", {
             "track_index": track_index,
         })
@@ -1118,7 +1121,7 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("rack_store_variation", {
             "track_index": track_index,
             "device_index": device_index,
@@ -1141,7 +1144,7 @@ def register_tools(mcp):
         _validate_index(track_index, "track_index")
         _validate_index(device_index, "device_index")
         _validate_index(variation_index, "variation_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("rack_recall_variation", {
             "track_index": track_index,
             "device_index": device_index,
@@ -1173,7 +1176,7 @@ def register_tools(mcp):
             raise ValueError("time must be a non-negative number")
         if not isinstance(length, (int, float)) or length <= 0:
             raise ValueError("length must be a positive number")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("create_arrangement_midi_clip_m4l", {
             "track_index": track_index,
             "time": float(time),
@@ -1201,7 +1204,7 @@ def register_tools(mcp):
             raise ValueError("time must be a non-negative number")
         if not isinstance(length, (int, float)) or length <= 0:
             raise ValueError("length must be a positive number")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("create_arrangement_audio_clip_m4l", {
             "track_index": track_index,
             "time": float(time),
@@ -1225,7 +1228,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_cue_points")
         data = _m4l_result(result)
         cue_points = data.get("cue_points", [])
@@ -1257,7 +1260,7 @@ def register_tools(mcp):
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
         _validate_index(cue_point_index, "cue_point_index")
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("jump_to_cue_point", {
             "cue_point_index": cue_point_index
         })
@@ -1283,7 +1286,7 @@ def register_tools(mcp):
 
         Requires the AbletonBridge M4L device to be loaded on any track.
         """
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("get_groove_pool")
         data = _m4l_result(result)
         grooves = data.get("grooves", [])
@@ -1350,7 +1353,7 @@ def register_tools(mcp):
         if not properties:
             return "No properties specified to set. Provide at least one of: base, timing, velocity, random, quantize_rate."
 
-        m4l = get_m4l_connection()
+        m4l = require_m4l()
         result = m4l.send_command("set_groove_properties", {
             "groove_index": groove_index,
             "properties": properties,
