@@ -545,3 +545,41 @@ def test_main_retargets_clip_tools_to_the_verified_clip(monkeypatch, tmp_path):
     assert seen and all(a["track_index"] == 1 for a in seen), \
         "setup clip was on track 1; the sweep must not query track 0"
     assert "clip tools target track 1, slot 0" in report.read_text()
+
+
+# ---------------------------------------------------------------------------
+# Safety: a plain sweep must never mutate a live set.
+#
+# Regression: the hand-maintained DESTRUCTIVE / SAFE_WRITES lists were
+# incomplete, so a run with --write OFF created a MIDI track, grouped and
+# renamed tracks, added 21 clips and changed the tempo on a real show set.
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("name", [
+    "set_tempo", "set_track_name", "create_clip", "create_instrument_track",
+    "group_tracks", "duplicate_clip_to_arrangement", "add_notes_to_clip",
+    "rename_locator", "quantize_clip_notes", "send_osc_macro",
+    "subscribe_ableset", "start_ableset_listener", "restore_checkpoint",
+])
+def test_write_shaped_names_are_skipped_without_write(name):
+    from scripts.test_tools import classify_skip
+
+    skip = classify_skip(name, allow_write=False)
+    assert skip is not None, f"{name} would mutate a live set without --write"
+    assert skip[0] in ("read-only", "destructive")
+
+
+@pytest.mark.parametrize("name", [
+    "get_session_info", "get_track_info", "get_all_tracks_info",
+    "get_clip_info", "get_track_routing", "get_scene_names",
+])
+def test_read_tools_still_run_without_write(name):
+    from scripts.test_tools import classify_skip
+
+    assert classify_skip(name, allow_write=False) is None
+
+
+def test_write_flag_still_allows_declared_writes():
+    from scripts.test_tools import classify_skip
+
+    # SAFE_WRITES members are the ones --write deliberately re-enables.
+    assert classify_skip("set_tempo", allow_write=True) is None

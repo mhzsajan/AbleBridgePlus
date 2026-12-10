@@ -382,6 +382,21 @@ def select_tools(
     return out
 
 
+# Backstop for the hand-maintained DESTRUCTIVE / SAFE_WRITES lists: any tool
+# whose name reads as a write is skipped unless --write is given. A plain sweep
+# once created a track, grouped and renamed tracks, added 21 clips and changed
+# the tempo on a live set, so the lists alone are not trusted.
+_LOOKS_MUTATING = re.compile(
+    r"^(set_|create_|delete_|duplicate_|move_|rename_|group_|ungroup_|record_|"
+    r"fire_|stop_|arm_|load_|apply_|save_|generate_|program_|sort_|crop_|"
+    r"reverse_|insert_|clear_|remove_|add_|import_|write_|trigger_|start_|"
+    r"begin_|capture_|consolidate_|flatten_|quantize_|transpose_|nudge_|"
+    r"swap_|assign_|register_|subscribe_|unsubscribe_|panic_|freeze_|bounce_|"
+    r"overwrite_|reset_|restore_|undo_|redo_|snapshot_|morph_|execute_|"
+    r"send_|warp_|autowarp_|split_|join_|pack_|unpack_|commit_|revert_)"
+)
+
+
 def classify_skip(
     name: str,
     *,
@@ -400,10 +415,12 @@ def classify_skip(
         return ('destructive', 'creates/deletes/fires — out of scope for a sweep')
     if quick and name in SLOW_TOOLS:
         return ('quick', 'slow tool skipped by --quick')
-    if not allow_write and name in SAFE_WRITES:
-        # The generic schema fallback would happily call this with dummy values
-        # (tempo=0.0, ...) and actually write to the set. Never do that.
-        return ('read-only', 'declared write tool needs --write')
+    if not allow_write and (name in SAFE_WRITES or _LOOKS_MUTATING.search(name)):
+        # DESTRUCTIVE/SAFE_WRITES are hand-maintained lists and were incomplete:
+        # a plain sweep once created a MIDI track, grouped and renamed tracks,
+        # added 21 clips and changed the tempo on a live set. A name-pattern
+        # guard is the backstop — anything that reads as a write needs --write.
+        return ('read-only', 'name implies a write; needs --write')
     return None
 
 
