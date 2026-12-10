@@ -5,6 +5,45 @@ All notable changes to AbleBridgePlus will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`show_preflight` — read-only show-readiness audit (496th tool).** One call answers "is this
+  Live Set safe to play tonight?" and returns `pass` / `warn` / `fail` with a per-check breakdown:
+  devices on group tracks, tracks routed to a target Live no longer offers, clips playing on muted
+  tracks, solo+mute collisions, declared external endpoints (OSC `[ip:port]`, VSync/Videosync,
+  AbleSet, NDI/Resolume, MIDI CC), browser-cache staleness and version consistency across
+  `pyproject.toml` / `MCP_Server/version.py` / `AbleBridgePlus/version.py`. Every check is
+  isolated, so one failure cannot abort the report. See `docs/PREFLIGHT.md`.
+- `send_command(..., quiet_errors=True)` for capability probes that are *expected* to fail on some
+  Live builds, so a missing API no longer looks like a malfunction in the log.
+
+### Fixed
+- **`get_track_delay` / `set_track_delay` on Live 12.4.2.** `MixerDevice.track_delay` is absent
+  from that version's Python API, so both tools raised and logged an ERROR on every call. The
+  capability is now probed once, cached, and reported as `status: "unsupported"` with the
+  UI workaround — no exception, no log noise. Unchanged behaviour where the API exists.
+- **`set_track_send` out-of-range indexes and `set_track_arm` on unarmable tracks** are now
+  validated before the round-trip, returning the valid range / track names instead of relaying
+  Ableton's `Send index out of range` and `Track cannot be armed (group track or no input)`.
+- **`create_track_automation` / `create_clip_automation` with an empty parameter name** no longer
+  send `Parameter '' not found` to Live. Blank names are rejected client-side; unknown names come
+  back with `available_parameters` sampled from the target device.
+- **`set_clip_slot_properties` no longer writes the read-only clip-slot colour.** It returns
+  `status: "unsupported"` pointing at `set_clip_color` while still applying `has_stop_button`
+  in the same call.
+- **M4L tools now degrade identically.** `M4L_Device/` ships no `.amxd`, so the bridge can never
+  connect; all 38 M4L tools return one canonical `status: "unavailable"` payload with the fix,
+  instead of scattered raw errors, and `doctor` states plainly that the device file is missing.
+- `clear_track_automation` returned `"Error: …"` as a *successful* result for `start_time >=
+  end_time`; it now raises and produces a proper `Invalid input` envelope.
+
+### Notes
+- Test suite grew 180 → 239 tests, all offline (mocked client).
+- A blank-name automation call still triggers the structural-mutation auto-checkpoint before the
+  guard runs. That ordering is deliberate: the checkpoint must precede every structural mutation,
+  and reordering it to save round-trips on invalid input would weaken the safety guarantee.
+
 ## [0.9.6] - 2026-11-21
 
 ### Fixed
