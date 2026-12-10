@@ -325,7 +325,7 @@ AbleBridgePlus --transport tcp --tcp-port 9891
 </details>
 
 Guides: [OpenCode](docs/OPENCODE.md) · [Claude Desktop](docs/CLAUDE_DESKTOP.md) ·
-[Installation](docs/INSTALLATION.md) · [All 495 tools](docs/FEATURES.md)
+[Installation](docs/INSTALLATION.md) · [All 496 tools](docs/FEATURES.md)
 
 ---
 
@@ -334,7 +334,7 @@ Guides: [OpenCode](docs/OPENCODE.md) · [Claude Desktop](docs/CLAUDE_DESKTOP.md)
 ```
 ┌────────────────────────────┐
 │  AI client (MCP host)      │
-│  sees 495 tools            │
+│  sees 496 tools            │
 └─────────────┬──────────────┘
               │ MCP over stdio, or TCP :9891
               ▼
@@ -357,7 +357,7 @@ Three layers, and only the middle one talks to the outside world:
   Model is not thread-safe, so every LOM call is dispatched onto Live's main
   thread — the UI never freezes and the session never corrupts. An optional Max
   for Live bridge on UDP/OSC :9878–9882 handles real-time parameter writes.
-- **Outside Live**, the MCP server exposes 495 tools over stdio (what MCP clients
+- **Outside Live**, the MCP server exposes 496 tools over stdio (what MCP clients
   spawn) or TCP :9891 for multiple local clients and the web dashboard. The stdio
   handshake answers `initialize` in under a second and dials Live lazily on the
   first tool call, so client startup is never blocked.
@@ -656,7 +656,7 @@ practice.
 
 | | |
 |---|---|
-| [docs/FEATURES.md](docs/FEATURES.md) | All 495 tools, organised by what they do |
+| [docs/FEATURES.md](docs/FEATURES.md) | All 496 tools, organised by what they do |
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Full install guide |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Protocol and threading design |
 | [docs/BRIDGE-DIAGRAMS.md](docs/BRIDGE-DIAGRAMS.md) | Five visual diagrams, in plain language |

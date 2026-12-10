@@ -5,7 +5,7 @@ echo ========================================
 echo AbleBridgePlus Installer v0.9.6
 echo ========================================
 echo.
-echo MCP bridge for Ableton Live - 488 tools
+echo MCP bridge for Ableton Live - 496 tools
 echo https://github.com/mhzsajan/AbleBridgePlus
 echo.
 

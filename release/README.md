@@ -1,6 +1,6 @@
 # AbleBridgePlus Release
 
-This directory contains the release files for AbleBridgePlus — the MCP bridge for Ableton Live (**488 tools**).
+This directory contains the release files for AbleBridgePlus — the MCP bridge for Ableton Live (**496 tools**).
 
 ## Quick Install
 

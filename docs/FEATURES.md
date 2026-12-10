@@ -1,6 +1,6 @@
 # AbleBridgePlus — Complete Feature & Tool Reference
 
-**495 tools** available to your AI client, grouped by what they do. Everything below is callable through chat - e.g. *"run the doctor"* or *"build a song skeleton in F# minor"*.
+**496 tools** available to your AI client, grouped by what they do. Everything below is callable through chat - e.g. *"run the doctor"* or *"build a song skeleton in F# minor"*.
 
 > Generated from the server's live `tools/list` output (v0.5.0). Names are the exact tool identifiers your AI sees. Regenerate with `python scripts/gen_features.py`.
 
@@ -130,11 +130,11 @@
 
 `remember_preference` | `recall_preferences` | `forget_preference` | `get_change_journal` | `clear_change_journal`
 
-## Doctor & Performance Monitoring (15)
+## Doctor & Performance Monitoring (16)
 
 *Self-diagnosis in plain language plus CPU/memory/latency analytics.*
 
-`doctor` | `session_integrity_report` | `watch_session` | `get_cpu_usage` | `get_cpu_history` | `get_memory_usage` | `get_latency_info` | `get_session_stats` | `optimize_performance` | `set_performance_alerts` | `record_cpu_usage` | `get_performance_history` | `start_performance_timer` | `stop_performance_timer` | `get_performance_timings`
+`doctor` | `show_preflight` | `session_integrity_report` | `watch_session` | `get_cpu_usage` | `get_cpu_history` | `get_memory_usage` | `get_latency_info` | `get_session_stats` | `optimize_performance` | `set_performance_alerts` | `record_cpu_usage` | `get_performance_history` | `start_performance_timer` | `stop_performance_timer` | `get_performance_timings`
 
 ## Snapshots (12)
 
