@@ -1,0 +1,42 @@
+name: Tests
+
+# The release workflow only runs on tags and never executed the suite, so
+# master could drift broken between releases. This runs on every push.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12 is the lowest version this project is tested on; the top end
+        # catches syntax/stdlib drift early.
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --group dev --python ${{ matrix.python-version }}
+
+      - name: Run test suite
+        run: uv run --python ${{ matrix.python-version }} pytest tests -q
+
+      - name: Check import hygiene
+        run: uv run --python ${{ matrix.python-version }} python scripts/check_imports.py

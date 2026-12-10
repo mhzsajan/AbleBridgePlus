@@ -41,6 +41,14 @@ Issues = "https://github.com/mhzsajan/AbleBridgePlus/issues"
 [project.scripts]
 AbleBridgePlus = "MCP_Server.server:main"
 
+# Test tooling. Declared so a fresh clone can run the suite with
+# `uv sync --group dev` instead of hand-installing pytest.
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=1",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["MCP_Server", "AbleBridgePlus"]
 
@@ -48,3 +56,4 @@ packages = ["MCP_Server", "AbleBridgePlus"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
+asyncio_default_fixture_loop_scope = "function"
