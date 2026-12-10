@@ -243,7 +243,11 @@ def _tool_handler(error_prefix: str):
             except ValueError as e:
                 return tool_error(f"Invalid input: {e}")
             except ConnectionError as e:
-                return tool_error(f"M4L bridge not available: {e}")
+                # The Ableton TCP layer raises ConnectionError (see
+                # connections/ableton.py). M4L has its own M4LUnavailable type,
+                # so blaming the M4L bridge here told operators with Live down
+                # to go looking at a Max device while the PA was silent.
+                return tool_error(f"Ableton connection: {e}")
             except Exception as e:
                 logger.error("Error %s: %s", error_prefix, e)
                 return tool_error(f"Error {error_prefix}: {e}")

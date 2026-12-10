@@ -27,6 +27,25 @@ from MCP_Server import checkpoints as store
 logger = logging.getLogger("MCP_Server.undo_safety")
 
 
+def _restore_status(report: Dict[str, Any], ok_word: str) -> Dict[str, Any]:
+    """Derive the verdict from what restore() actually managed to do.
+
+    ``store.restore`` is deliberately best-effort and never raises, so its
+    return value is the only evidence of success. Reporting a flat
+    "restored"/"rolled_back" while ``tracks.errors`` or ``clips.errors`` is
+    non-empty told the operator the set was safe when it was not.
+    """
+    errors = list(report.get("tracks", {}).get("errors", []) or []) + \
+        list(report.get("clips", {}).get("errors", []) or [])
+    status = "partial" if errors else ok_word
+    return {
+        "status": status,
+        "errors": errors,
+        "error_count": len(errors),
+        "verified": not errors,
+    }
+
+
 def register_tools(mcp):
     """Register undo-safety tools (new-style register_tools pattern)."""
 
@@ -73,7 +92,8 @@ def register_tools(mcp):
             "created": entry["created"],
             "trigger": entry["trigger"],
         }
-        return json.dumps({"status": "rolled_back", **report}, default=str)
+        return json.dumps({**_restore_status(report, "rolled_back"), **report},
+                          default=str)
 
     @mcp.tool()
     @_tool_handler("restoring checkpoint")
@@ -92,9 +112,10 @@ def register_tools(mcp):
         ableton = get_ableton_connection()
         report = store.restore(ableton, entry["snapshot"])
         return json.dumps({
-            "status": "restored", "checkpoint": name,
+            "checkpoint": name,
             "checkpoint_age_seconds": round(
                 __import__("time").time() - entry["created"], 1),
+            **_restore_status(report, "restored"),
             **report,
         }, default=str)
 

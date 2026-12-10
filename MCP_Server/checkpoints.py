@@ -61,6 +61,7 @@ def capture_snapshot(ableton) -> Dict[str, Any]:
     """
     tracks: List[Dict[str, Any]] = []
     tracks_ok = False
+    capture_errors: List[str] = []
     try:
         all_tracks = ableton.send_command("get_all_tracks_info") or {}
         raw_tracks = all_tracks.get("tracks")
@@ -92,8 +93,15 @@ def capture_snapshot(ableton) -> Dict[str, Any]:
                             "length": clip.get("length"),
                         })
                 entry["clips"] = clips
-            except Exception:
-                pass
+            except Exception as e:
+                # Do NOT leave "clips" missing: restore() treats an absent key
+                # as "this track had no clips" and deletes everything on it.
+                # Mark the list unknown so restore skips reconciliation.
+                logger.warning("checkpoint capture: clip read failed for track "
+                               "%s: %s", t.get("index"), e)
+                entry["clips_unknown"] = True
+                capture_errors.append("capture track {0} clips: {1}".format(
+                    t.get("index"), e))
             tracks.append(entry)
     except Exception as e:
         logger.warning("checkpoint capture: get_all_tracks_info failed: %s", e)
@@ -116,7 +124,7 @@ def capture_snapshot(ableton) -> Dict[str, Any]:
         pass
 
     return {"captured_at": round(time.time(), 2), "tempo": tempo,
-            "tracks": tracks, "scenes": scenes,
+            "tracks": tracks, "scenes": scenes, "errors": capture_errors,
             "valid": tracks_ok, "scenes_valid": scenes_ok}
 
 
@@ -376,13 +384,18 @@ def restore(ableton, snapshot: Dict[str, Any]) -> Dict[str, Any]:
                 report["tracks"]["renamed"] += 1
             if t.get("volume") is not None and \
                     abs(float(t["volume"]) - float(cur.get("volume", -1))) > 0.001:
+                # The remote dispatcher reads "volume"/"pan". Sending "value"
+                # here made it apply its DEFAULTS (0.85 / 0.0), silently
+                # flattening the whole mix on every rollback.
                 ableton.send_command("set_track_volume",
-                                     {"track_index": idx, "value": float(t["volume"])})
+                                     {"track_index": idx,
+                                      "volume": float(t["volume"])})
                 report["tracks"]["mixed"] += 1
             if t.get("panning") is not None and \
                     abs(float(t["panning"]) - float(cur.get("panning", 999))) > 0.001:
                 ableton.send_command("set_track_pan",
-                                     {"track_index": idx, "value": float(t["panning"])})
+                                     {"track_index": idx,
+                                      "pan": float(t["panning"])})
                 report["tracks"]["mixed"] += 1
             if bool(t.get("mute")) != bool(cur.get("mute")):
                 ableton.send_command("set_track_mute",
@@ -405,6 +418,14 @@ def restore(ableton, snapshot: Dict[str, Any]) -> Dict[str, Any]:
         if len(fresh_tracks) == len(want_tracks):
             for want, cur_t in zip(want_tracks, fresh_tracks):
                 idx = cur_t.get("index")
+                if want.get("clips_unknown"):
+                    # The checkpoint could not read this track's clips at
+                    # capture time. Reconciling against an unknown list would
+                    # delete every clip on the track, so skip it and say so.
+                    report["clips"]["errors"].append(
+                        "track {0}: clips unknown in checkpoint — clip "
+                        "presence left untouched".format(idx))
+                    continue
                 cur_clips = {(c.get("slot"), c.get("name"))
                              for c in cur_t.get("clips", [])}
                 # Remove clips that were not in the snapshot, highest slot

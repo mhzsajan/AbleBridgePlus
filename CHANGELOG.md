@@ -5,6 +5,35 @@ All notable changes to AbleBridgePlus will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **CRITICAL: a rollback silently flattened the entire mix.** `checkpoints.restore()` sent
+  track levels under the key `"value"`, while the remote dispatcher reads `"volume"` / `"pan"`
+  and falls back to its defaults — so every `rollback` / `restore_checkpoint` rewrote every
+  fader to **0.85** and every pan to **0.0**, then reported success. Now sent under the keys the
+  remote actually reads. This path had no test coverage; it does now.
+- **A capture hiccup could delete a track's clips on restore.** When `get_track_info` failed
+  during capture, the `"clips"` key was omitted; `restore()` read that as "this track had no
+  clips" and deleted everything on it. Failed reads are now marked `clips_unknown`, surfaced in
+  the snapshot's `errors`, and skipped by clip reconciliation with an explicit note.
+- **`rollback` / `restore_checkpoint` claimed success unconditionally.** `store.restore()` is
+  deliberately best-effort and never raises, so its report is the only evidence. Errors now yield
+  `status: "partial"` with `verified: false` and the error list, instead of a flat
+  `"rolled_back"` / `"restored"`.
+- **Connection failures were blamed on the M4L bridge.** The shared tool handler caught
+  `ConnectionError` (raised by the Ableton TCP layer) and reported
+  `"M4L bridge not available: …"`, sending operators to inspect a Max device while Live was
+  down. M4L has its own `M4LUnavailable` type, so the message now says
+  `"Ableton connection: …"`.
+
+### Changed
+- `show_preflight` gained an active `endpoint_reachability` check (9 checks total): it probes
+  endpoints declared in track names and reports `reachable` / `unreachable` / `unknown`. Route
+  errors (`EHOSTUNREACH`, `ENETUNREACH`) and `EPIPE` on a connected UDP socket count as evidence
+  of unreachability; timeouts and DNS failures stay `unknown` and never change the verdict.
+  Unreachable endpoints warn rather than fail, since gear may legitimately be off.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added
