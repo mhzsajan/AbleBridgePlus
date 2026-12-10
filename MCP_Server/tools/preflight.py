@@ -11,12 +11,15 @@ and a plain-language detail. Checks are independent: a check that raises is
 reported as a failed check and the rest of the report still comes back, since
 a half-built report is far more useful at 7pm than a stack trace.
 """
+import errno
 import json
 import logging
+import os
 import re
+import socket
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from mcp.server.fastmcp import Context
 
@@ -67,6 +70,231 @@ _VERSION_SOURCES = (
     ("MCP_Server/version.py", r'^__version__\s*=\s*"([^"]+)"'),
     ("AbleBridgePlus/version.py", r'^SCRIPT_VERSION\s*=\s*"([^"]+)"'),
 )
+
+
+# ---------------------------------------------------------------------------
+# Active endpoint reachability
+# ---------------------------------------------------------------------------
+# A track name that declares an endpoint ("FX DELAY +OSC [192.168.1.3:2223]")
+# is only a wish until something answers on that address: a rig can be patched
+# correctly and still have the video machine switched off. This check probes
+# the declared addresses. Defaults are deliberately short - the point is an
+# answer before doors, not a network monitor - and both the per-probe timeout
+# and the number of probes are capped so a large set cannot stall the report.
+_PROBE_TIMEOUT_S = 0.25
+_PROBE_BUDGET = 8
+_PROBE_TOTAL_BUDGET_S = 2.0
+_PROBE_TIMEOUT_ENV = "ABLEBRIDGE_PREFLIGHT_PROBE_TIMEOUT_MS"
+_PROBE_BUDGET_ENV = "ABLEBRIDGE_PREFLIGHT_PROBE_BUDGET"
+
+REACHABLE = "reachable"
+UNREACHABLE = "unreachable"
+UNKNOWN = "unknown"
+_ENDPOINT_STATES = (REACHABLE, UNREACHABLE, UNKNOWN)
+
+# A minimal OSC message: address "/ping" and typetag ",", each null-padded to
+# a 4-byte boundary. This is the only packet preflight emits outside Ableton,
+# and it goes only to addresses a track name declares. See _probe_endpoint for
+# what (little) a UDP packet can prove.
+_OSC_PING = b"/ping\x00\x00\x00,\x00\x00\x00"
+
+_BRACKETED_ENDPOINT_RE = re.compile(r"\[([^\[\]]+)\]")
+_IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+_HOSTNAME_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
+# Bare host:port is accepted only when the host is an IPv4 literal or a dotted
+# hostname. That is what makes it unambiguous: "DELAY 1:2" and "MIDI CC:3" are
+# track-name noise, while "192.168.1.3:2223" and "videosync.local:9000" are
+# addresses. Bracketed forms are parsed separately and lose nothing.
+_BARE_ENDPOINT_RE = re.compile(
+    r"(?<![\w.@-])(?P<host>(?:\d{1,3}\.){3}\d{1,3}"
+    r"|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63})"
+    r":(?P<port>\d{1,5})(?!\d)")
+
+
+def _parse_host_port(text: str) -> Optional[Tuple[str, int]]:
+    """Turn ``host:port`` into a normalised pair, or None if it is not one."""
+    host, sep, port_text = str(text).rpartition(":")
+    if not sep or not port_text.isdigit():
+        return None
+    host = host.strip()
+    if not host:
+        return None
+    try:
+        port = int(port_text)
+    except ValueError:  # defensive; isdigit() already filtered this
+        return None
+    if not 0 < port < 65536:
+        return None
+    if host == "localhost" or _IPV4_RE.match(host) or _HOSTNAME_RE.match(host):
+        return host.lower(), port
+    return None
+
+
+def _declared_endpoints(session: Dict[str, Any]) -> List[Tuple[str, int, str]]:
+    """Ordered, de-duplicated ``(host, port, declaring track name)``.
+
+    Both ``[host:port]`` and unambiguous bare ``host:port`` forms are read;
+    the same address declared by several tracks is probed only once.
+    """
+    found: Dict[Tuple[str, int], str] = {}
+    tracks = session.get("tracks") or []
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        name = track.get("name")
+        name = name if isinstance(name, str) else str(name or "")
+        if not name:
+            continue
+        for match in _BRACKETED_ENDPOINT_RE.finditer(name):
+            parsed = _parse_host_port(match.group(1))
+            if parsed and parsed not in found:
+                found[parsed] = name
+        for match in _BARE_ENDPOINT_RE.finditer(name):
+            parsed = _parse_host_port(match.group(0))
+            if parsed and parsed not in found:
+                found[parsed] = name
+    return [(host, port, found[(host, port)]) for host, port in found]
+
+
+def _probe_timeout() -> float:
+    """Per-probe timeout in seconds: env override, else the module default."""
+    raw = os.environ.get(_PROBE_TIMEOUT_ENV)
+    if raw:
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = 0.0
+        if value > 0:
+            return value / 1000.0
+    return _PROBE_TIMEOUT_S
+
+
+def _probe_budget() -> int:
+    """How many endpoints may be probed: env override, else the default."""
+    raw = os.environ.get(_PROBE_BUDGET_ENV)
+    if raw:
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            value = 0
+        if value > 0:
+            return value
+    return _PROBE_BUDGET
+
+
+def _probe_endpoint(host: str, port: int,
+                    timeout: float = _PROBE_TIMEOUT_S) -> Tuple[str, str]:
+    """Probe one ``host:port`` and return ``(state, reason)``.
+
+    Transport choice, and its honest limits:
+
+    * OSC speaks UDP. A UDP-only service never accepts a TCP connection and
+      normally will not answer an unknown ``/ping``, so silence proves nothing.
+      We therefore try a TCP connect first (a success is proof that something
+      accepts connections on that port) and, when that fails, send one tiny
+      OSC ``/ping`` on a *connected* UDP socket. With a connected socket the
+      kernel turns an ICMP port-unreachable into ``ConnectionRefusedError``,
+      which is real evidence that nothing is listening.
+    * Everything else degrades to ``unknown``: a timeout, a filtered port, or
+      a service that simply ignores ``/ping``. ``unknown`` never counts
+      against the show, because a rig may legitimately use UDP services that
+      do not reply.
+    """
+    try:
+        timeout = float(timeout)
+    except (TypeError, ValueError):
+        timeout = _PROBE_TIMEOUT_S
+    tcp_timeout = max(0.02, timeout * 0.6)
+    udp_timeout = max(0.02, timeout * 0.4)
+
+    try:
+        tcp_infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        return UNKNOWN, "dns lookup failed ({0})".format(e)
+    except OSError as e:
+        return UNKNOWN, "address lookup failed ({0})".format(e)
+
+    tcp_notes: List[str] = []
+    for family, socktype, proto, _canon, sockaddr in tcp_infos[:2]:
+        sock = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            sock.settimeout(tcp_timeout)
+            sock.connect(sockaddr)
+            return REACHABLE, "tcp connect accepted"
+        except ConnectionRefusedError:
+            tcp_notes.append("tcp refused")
+        except socket.timeout:
+            tcp_notes.append("tcp timed out")
+        except OSError as e:
+            tcp_notes.append("tcp error ({0})".format(e))
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    tcp_reason = ", ".join(sorted(set(tcp_notes))) or "tcp not tried"
+
+    try:
+        udp_infos = socket.getaddrinfo(host, port, 0, socket.SOCK_DGRAM)
+    except OSError as e:  # gaierror is an OSError
+        return UNKNOWN, "{0}; udp lookup failed ({1})".format(tcp_reason, e)
+
+    udp_notes: List[str] = []
+    definitive_negative = False
+    for family, socktype, proto, _canon, sockaddr in udp_infos[:2]:
+        sock = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            sock.settimeout(udp_timeout)
+            sock.connect(sockaddr)
+            sock.send(_OSC_PING)
+            try:
+                sock.recv(1024)
+                return REACHABLE, "udp reply received"
+            except socket.timeout:
+                udp_notes.append("udp, no reply expected")
+        except ConnectionRefusedError:
+            definitive_negative = True
+            udp_notes.append("udp icmp port unreachable")
+        except socket.timeout:
+            udp_notes.append("udp timed out")
+        except OSError as e:
+            if getattr(e, "errno", None) == errno.ECONNREFUSED:
+                definitive_negative = True
+                udp_notes.append("udp icmp port unreachable")
+            elif getattr(e, "errno", None) in (errno.EHOSTUNREACH, errno.ENETUNREACH):
+                definitive_negative = True
+                udp_notes.append("host/network unreachable")
+            else:
+                udp_notes.append("udp error ({0})".format(e))
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    udp_reason = ", ".join(sorted(set(udp_notes))) or "udp not tried"
+    reason = "{0}; {1}".format(tcp_reason, udp_reason)
+    if definitive_negative:
+        return UNREACHABLE, reason
+    return UNKNOWN, reason
+
+
+def _probe_safely(host: str, port: int, timeout: float) -> Tuple[str, str]:
+    """_probe_endpoint with every failure folded into ``unknown``."""
+    try:
+        state, reason = _probe_endpoint(host, port, timeout)
+    except Exception as e:  # permission, resolver, platform quirks: all unknown
+        logger.debug("preflight probe of %s:%s failed", host, port, exc_info=True)
+        return UNKNOWN, "probe failed ({0}: {1})".format(type(e).__name__, e)
+    if state not in _ENDPOINT_STATES:
+        return UNKNOWN, "probe returned an unexpected state ({0})".format(state)
+    return state, str(reason)
+
 
 
 # ---------------------------------------------------------------------------
@@ -353,6 +581,75 @@ def _check_external_integrations(session: Dict[str, Any]) -> Dict[str, str]:
                       "VSync endpoints declared)"}
 
 
+def _check_endpoint_reachability(session: Dict[str, Any]) -> Dict[str, str]:
+    """Actively probe the endpoints the track names declare.
+
+    Deliberately separate from ``external_integrations``: that check stays a
+    pure listing, while this one answers "is it alive *right now*". An
+    unreachable endpoint warns (never fails): a device being switched off
+    mid-rehearsal is normal, but the operator should know before doors. A
+    probe that cannot reach a conclusion is reported as unknown and does not
+    affect the verdict.
+    """
+    endpoints = _declared_endpoints(session)
+    if not endpoints:
+        return {"status": PASS,
+                "detail": "no endpoint addresses (host:port) declared in track "
+                          "names - nothing to probe"}
+
+    timeout = session.get("probe_timeout")
+    if timeout is None:
+        timeout = _probe_timeout()
+    budget = session.get("probe_budget")
+    if budget is None:
+        budget = _probe_budget()
+    total_budget = session.get("probe_total_budget")
+    if total_budget is None:
+        total_budget = _PROBE_TOTAL_BUDGET_S
+    try:
+        budget = max(1, int(budget))
+    except (TypeError, ValueError):
+        budget = _PROBE_BUDGET
+    try:
+        total_budget = max(0.0, float(total_budget))
+    except (TypeError, ValueError):
+        total_budget = _PROBE_TOTAL_BUDGET_S
+
+    results: List[Tuple[str, int, str, str, str]] = []
+    skipped: List[str] = []
+    started = time.monotonic()
+    for host, port, track_name in endpoints:
+        if len(results) >= budget or (time.monotonic() - started) >= total_budget:
+            skipped.append("{0}:{1}".format(host, port))
+            continue
+        state, reason = _probe_safely(host, port, timeout)
+        results.append((host, port, track_name, state, reason))
+
+    def _describe(item: Tuple[str, int, str, str, str]) -> str:
+        host, port, track_name, state, reason = item
+        return "{0}:{1} {2} ({3}; declared by '{4}')".format(
+            host, port, state, reason, track_name)
+
+    unreachable = [r for r in results if r[3] == UNREACHABLE]
+    reachable = [r for r in results if r[3] == REACHABLE]
+    unknown = [r for r in results if r[3] == UNKNOWN]
+
+    parts: List[str] = []
+    if unreachable:
+        parts.append("unreachable: {0}".format(
+            _summarise([_describe(r) for r in unreachable])))
+    if reachable:
+        parts.append("reachable: {0}".format(_summarise(
+            ["{0}:{1}".format(r[0], r[1]) for r in reachable])))
+    if unknown:
+        parts.append("unknown: {0}".format(
+            _summarise([_describe(r) for r in unknown])))
+    if skipped:
+        parts.append("not probed (probe budget): {0}".format(_summarise(skipped)))
+
+    return {"status": WARN if unreachable else PASS, "detail": " | ".join(parts)}
+
+
 def _check_browser_cache(session: Dict[str, Any]) -> Dict[str, str]:
     """Device/browser cache presence and age, straight from state."""
     cache = session.get("browser_cache") or {}
@@ -438,6 +735,7 @@ _CHECKS = (
     ("output_routing", _check_output_routing),
     ("mute_solo_state", _check_mute_solo_state),
     ("external_integrations", _check_external_integrations),
+    ("endpoint_reachability", _check_endpoint_reachability),
     ("browser_cache", _check_browser_cache),
     ("version_consistency", _check_version_consistency),
     ("session_content", _check_session_content),
@@ -492,7 +790,9 @@ def register_tools(mcp):
         Checks: devices on group/bus tracks, tracks with no output routing or
         routing to a target Live no longer offers, clips playing on muted
         tracks (and solo+mute contradictions), external endpoints declared by
-        track names (OSC/AbleSet/VSync), browser-cache presence and age,
+        track names (OSC/AbleSet/VSync), whether those declared endpoints
+        actually answer on the network (short, bounded probe; unreachable =
+        warn, inconclusive = unknown), browser-cache presence and age,
         version drift between pyproject.toml, MCP_Server/version.py and the
         remote script, and whether the set actually contains tracks with clips.
 
