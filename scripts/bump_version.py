@@ -70,8 +70,10 @@ def read_version() -> str:
 def validated(new: str) -> str:
     if not re.fullmatch(r"\d+\.\d+\.\d+", new):
         sys.exit(f"'{new}' is not a valid version (expected MAJOR.MINOR.PATCH)")
-    if "_" in folder_name(new) or "." in folder_name(new).replace("AbleBridgePlus_", ""):
-        sys.exit(f"'{new}' would produce an unimportable folder name (Live splits on '.')")
+    # Live imports the folder as a module: a '.' would split it, so the
+    # versioned folder must be strictly AbleBridgePlus_<n>_<n>_<n>.
+    if not re.fullmatch(r"AbleBridgePlus_\d+_\d+_\d+", folder_name(new)):
+        sys.exit(f"'{new}' would produce an unimportable folder name ({folder_name(new)})")
     return new
 
 
