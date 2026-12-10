@@ -3,13 +3,25 @@
 Run: .venv/Scripts/python scripts/gen_features.py
 Reads tools via ToolRegistry (no Ableton needed — registration is static),
 groups them by category, and writes the complete reference document.
+
+Categorisation is two-layered:
+
+1. ``GROUPS`` — the curated, ordered section for every tool we ship. This is
+   what controls section order and the order of names inside a section.
+2. ``MODULE_GROUPS`` — a default section per tool module, used for tools that
+   are not listed in ``GROUPS`` yet. A new tool dropped into ``browser.py``
+   therefore lands in "Browser, Search & Plugins" without edits here.
+
+If a tool ends up with neither, the script exits non-zero instead of silently
+piling it into an "Everything Else" section — that is how the category mapping
+rotted last time.
 """
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from MCP_Server.server import MCPServer  # noqa: E402
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 GROUPS = {
     "Session, Transport & Global": [
@@ -41,7 +53,7 @@ GROUPS = {
         "save_routing_preset", "get_track_meters", "get_track_spectrum", "get_peak_levels",
         "get_audio_levels", "get_take_lanes", "create_take_lane", "get_take_lanes_m4l",
         "get_split_stereo", "set_split_stereo", "set_split_stereo_pan", "set_panning_mode",
-        "set_cue_volume",
+        "set_cue_volume", "get_track_devices", "set_track_volume",
     ],
     "Clips — Session & MIDI": [
         "create_clip", "create_clip_with_notes", "add_notes_to_clip", "add_notes_extended",
@@ -55,7 +67,6 @@ GROUPS = {
         "set_clip_slot_properties", "set_clip_name", "set_clip_color",
         "get_highlighted_clip_slot", "set_detail_clip", "duplicate_clip",
         "duplicate_clip_slot", "delete_clip", "crop_clip", "reverse_clip", "set_clip_pitch",
-        "get_clip_context",
     ],
     "Clips — Warp, Loop & Playback": [
         "set_clip_warp", "set_warp_mode", "add_warp_marker", "move_warp_marker",
@@ -78,7 +89,9 @@ GROUPS = {
         "delete_time", "insert_silence", "analyze_arrangement_sections",
         "analyze_arrangement_density", "compare_arrangement_sections",
         "get_arrangement_suggestions", "get_cue_points", "jump_to_cue", "jump_to_cue_point",
-        "set_or_delete_cue",
+        "set_or_delete_cue", "create_named_locator", "jump_to_locator", "jump_to_next_locator",
+        "jump_to_prev_locator", "list_arrangement_locators", "rename_locator",
+        "get_current_show_section",
     ],
     "Automation": [
         "create_clip_automation", "get_clip_automation", "get_clip_automation_hires",
@@ -86,6 +99,8 @@ GROUPS = {
         "clear_all_clip_envelopes", "list_clip_automated_parameters",
         "create_track_automation", "clear_track_automation", "create_automation_curve",
         "create_step_automation", "get_automation_states",
+        "set_arrangement_mixer_automation", "get_arrangement_mixer_automation",
+        "clear_arrangement_mixer_automation", "clear_arrangement_clip_envelopes",
     ],
     "Devices & Parameters": [
         "get_device_presets", "load_device_preset", "get_device_hidden_parameters",
@@ -105,12 +120,16 @@ GROUPS = {
         "set_crossfader", "get_crossfader", "set_crossfade_assign",
         "analyze_session", "get_playing_clips",
     ],
+    "Output Routing": [
+        "get_current_output_routing", "save_output_preset", "apply_output_preset",
+        "list_output_presets", "delete_output_preset",
+    ],
     "Browser, Search & Plugins": [
         "get_browser_tree", "get_browser_items_at_path", "search_browser", "load_sample",
-        "preview_browser_item", "refresh_browser_cache_tool", "get_browser_cache_status",
+        "preview_browser_item", "refresh_browser_cache", "get_browser_cache_status",
         "get_user_folders", "get_user_library", "scan_plugins", "search_plugins",
         "get_plugin_list", "get_plugin_presets", "load_plugin_preset", "configure_plugin",
-        "set_plugin_parameter_cc",
+        "set_plugin_parameter_cc", "load_instrument_or_effect",
     ],
     "Creative & Generative": [
         "generate_midi", "generate_bass_line", "generate_chord_progression",
@@ -129,23 +148,28 @@ GROUPS = {
     "Audio Intelligence": [
         "analyze_audio_key_bpm", "audio_clip_to_midi", "find_mix_clashes", "hum_to_clip",
         "analyze_track_audio", "analyze_track_spectrum",
+        "analyze_clip_timbre", "analyze_sample_timbre", "compare_timbre",
+        "measure_clip_loudness", "audit_mix_loudness",
     ],
     "Producer Pipeline": [
         "produce_idea_from_prompt", "match_reference_track",
+        "analyze_reference_mix", "match_reference_mix",
     ],
     "Project Context & Checkpoints": [
-        "get_project_context", "create_checkpoint", "checkpoint_diff", "get_clip_context",
+        "get_project_context", "get_clip_context", "create_checkpoint", "checkpoint_diff",
+        "list_checkpoints", "restore_checkpoint", "delete_checkpoint",
+        "rollback", "safe_experiment",
     ],
     "Studio Memory": [
         "remember_preference", "recall_preferences", "forget_preference",
         "get_change_journal", "clear_change_journal",
     ],
     "Doctor & Performance Monitoring": [
-        "doctor", "session_integrity_report", "watch_session", "get_cpu_usage",
-        "get_cpu_history", "get_memory_usage", "get_latency_info", "get_session_stats",
-        "optimize_performance", "set_performance_alerts", "record_cpu_usage",
-        "get_performance_history", "start_performance_timer", "stop_performance_timer",
-        "get_performance_timings",
+        "doctor", "show_preflight", "session_integrity_report", "watch_session",
+        "get_cpu_usage", "get_cpu_history", "get_memory_usage", "get_latency_info",
+        "get_session_stats", "optimize_performance", "set_performance_alerts",
+        "record_cpu_usage", "get_performance_history", "start_performance_timer",
+        "stop_performance_timer", "get_performance_timings",
     ],
     "Snapshots": [
         "snapshot_device_state", "snapshot_all_devices", "restore_device_snapshot",
@@ -175,12 +199,20 @@ GROUPS = {
     "Show Autopilot": [
         "start_show_autopilot", "stop_show_autopilot", "autopilot_status",
     ],
+    "Live Show Bridge & OSC": [
+        "send_transport_state", "send_osc_macro", "set_external_param",
+        "set_wing_delay_time_from_tempo", "show_level_watch",
+        "start_ableset_listener", "subscribe_ableset", "unsubscribe_ableset",
+        "get_ableset_state", "register_locator_macro", "fire_locator_macro",
+        "probe_lom_capability", "probe_midi_cc_envelope_surface",
+    ],
     "Video & Lighting": [
         "configure_spout", "get_spout_status", "set_video_routing", "get_video_status",
         "get_video_tracks", "set_video_track_config", "save_video_preset",
         "load_video_preset", "get_video_presets_list", "load_transition_preset",
         "save_transition_preset", "set_dmx_channel", "get_dmx_status",
         "save_lighting_scene", "load_lighting_scene", "get_lighting_presets",
+        "set_video_layer", "video_failover", "program_song_video_automation",
     ],
     "Presets & Templates": [
         "save_reverb_preset", "load_reverb_preset", "save_delay_preset",
@@ -207,35 +239,151 @@ DESCRIBE = {
     "Tracks": "Create, organize, route, freeze and inspect tracks — including sidechain and sends setup.",
     "Clips — Session & MIDI": "Read and write MIDI notes, quantize/humanize/transpose, manage clip properties.",
     "Clips — Warp, Loop & Playback": "Warp markers, loop braces, scrubbing, launch modes, follow actions, grooves.",
-    "Arrangement View": "Edit the timeline: move/crop/duplicate clips, insert/delete time, cue points, arrangement analysis.",
-    "Automation": "Clip and track automation: read, write, curves, step sequencer-style automation.",
+    "Arrangement View": "Edit the timeline: move/crop/duplicate clips, insert/delete time, locators (cue points), arrangement analysis.",
+    "Automation": "Clip, track and arrangement automation: read, write, curves, step-style automation, mixer envelopes.",
     "Devices & Parameters": "Device presets, hidden parameters, macros, parameter maps.",
     "Max for Live Bridge (optional)": "Deep LOM access via the bundled M4L device: rack internals, hidden params, chunked discovery.",
     "Mixer": "Volume/pan/sends in one call (batch), crossfader.",
-    "Browser, Search & Plugins": "Instant search over Live's browser (cached), load samples/devices, plugin scanning.",
+    "Output Routing": "Snapshot, apply and inspect whole-set audio output routing — dry-run by default, so a wrong preset can't leave the desk silent.",
+    "Browser, Search & Plugins": "Instant search over Live's browser (cached), load samples/devices/instruments, plugin scanning.",
     "Creative & Generative": "Generative MIDI content, mix analysis, AI suggestions, sound-design help.",
     "AI Music Toolkit": "One-call music generation: prompt-to-clip, progressions, basslines, pro drum patterns, song skeletons.",
-    "Audio Intelligence": "The AI listens: key/BPM detection from audio, audio-to-MIDI, clash finder, hum-to-clip.",
-    "Producer Pipeline": "One-prompt-to-demo, reference-track matching.",
-    "Project Context & Checkpoints": "Whole-session map in one call; snapshot before experimenting, diff and restore after.",
+    "Audio Intelligence": "The AI listens: key/BPM from audio, audio-to-MIDI, clash finder, hum-to-clip, LUFS loudness and timbre fingerprints.",
+    "Producer Pipeline": "One-prompt-to-demo, reference-track and reference-mix matching.",
+    "Project Context & Checkpoints": "Whole-session and per-clip context in one call; named checkpoints, diff, rollback and safe experiments.",
     "Studio Memory": "Persistent taste (preferences) and an automatic journal of every change the AI makes.",
-    "Doctor & Performance Monitoring": "Self-diagnosis in plain language plus CPU/memory/latency analytics.",
+    "Doctor & Performance Monitoring": "Self-diagnosis in plain language, pre-show preflight audit plus CPU/memory/latency analytics.",
     "Snapshots": "Device and session snapshots, A/B compare, morphing.",
     "Scenes": "Scene management, firing, follow actions, macros, capture-and-insert.",
     "Live Show Control & Backups": "Emergency stop, panic mute, session backups and backup presets.",
     "Setlist & Show Clock": "Gig utilities: show timer, SMPTE time, setlists, next-song.",
     "Show Autopilot": "Hands-free timed scene sequencing for live performance.",
-    "Video & Lighting": "Spout video routing, video presets/transitions, DMX lighting scenes.",
+    "Live Show Bridge & OSC": "Push show state and arbitrary OSC to TouchDesigner, WING and visuals; AbleSet feed, locator macros, LOM probes.",
+    "Video & Lighting": "Spout video routing, Videosync2 layers/failover, video presets/transitions, DMX lighting scenes.",
     "Presets & Templates": "Save/load reverb, delay, compressor, EQ, chord, arpeggiator presets; session/track/device templates.",
     "MIDI Controllers & Mapping": "Controller mappings, 100+ plugin CC maps, raw CC, property observation.",
 }
 
+# Default section per tool module (``MCP_Server.tools.<name>``). Tools missing
+# from GROUPS fall back to this, so adding a tool to an established module does
+# not require touching the curated lists above. Modules are deliberately left
+# out when they are a grab-bag (clips, workflows, quick_presets, audio_analysis)
+# — a new tool there should get an explicit decision rather than a wrong guess.
+MODULE_GROUPS = {
+    "ableset_subscribe": "Live Show Bridge & OSC",
+    "advanced_routing": "Tracks",
+    "ai_enhancement": "Creative & Generative",
+    "ai_integration": "Creative & Generative",
+    "arrangement": "Arrangement View",
+    "audio_intelligence": "Audio Intelligence",
+    "audio_presets": "Presets & Templates",
+    "automation": "Automation",
+    "backup_presets": "Live Show Control & Backups",
+    "browser": "Browser, Search & Plugins",
+    "creative": "Creative & Generative",
+    "doctor": "Doctor & Performance Monitoring",
+    "emergency_control": "Live Show Control & Backups",
+    "grid": "Clips — Session & MIDI",
+    "live_show_bridge": "Live Show Bridge & OSC",
+    "loudness_analysis": "Audio Intelligence",
+    "m4l_tools": "Max for Live Bridge (optional)",
+    "midi_cc": "MIDI Controllers & Mapping",
+    "midi_mapping": "MIDI Controllers & Mapping",
+    "mixer": "Mixer",
+    "mix_matching": "Producer Pipeline",
+    "music_gen": "AI Music Toolkit",
+    "output_routing": "Output Routing",
+    "performance": "Doctor & Performance Monitoring",
+    "performance_analytics": "Doctor & Performance Monitoring",
+    "plugin_management": "Browser, Search & Plugins",
+    "preflight": "Doctor & Performance Monitoring",
+    "producer": "Producer Pipeline",
+    "project_context": "Project Context & Checkpoints",
+    "scene_macros": "Scenes",
+    "scenes": "Scenes",
+    "session": "Session, Transport & Global",
+    "session_backup": "Live Show Control & Backups",
+    "setlist_management": "Setlist & Show Clock",
+    "show_autopilot": "Show Autopilot",
+    "show_clock": "Setlist & Show Clock",
+    "snapshots": "Snapshots",
+    "spectral_analysis": "Audio Intelligence",
+    "studio_memory": "Studio Memory",
+    "template_system": "Presets & Templates",
+    "tracks": "Tracks",
+    "undo_safety": "Project Context & Checkpoints",
+    "video_lighting": "Video & Lighting",
+    "video_routing": "Video & Lighting",
+    "vsync_automation": "Video & Lighting",
+}
 
-def main():
-    srv = MCPServer()
-    names = {t["name"] for t in srv.tool_registry.get_all_tools()}
-    total = len(names)
 
+def _build_index(groups):
+    """Flatten GROUPS into name -> section, rejecting duplicate assignments."""
+    index = {}
+    for gname, items in groups.items():
+        for item in items:
+            if item in index:
+                raise ValueError(
+                    f"tool {item!r} is listed in both {index[item]!r} and {gname!r}")
+            index[item] = gname
+    return index
+
+
+NAME_TO_GROUP = _build_index(GROUPS)
+
+
+def classify(name, module=None):
+    """Return the section for a tool, or None if nothing claims it.
+
+    The curated GROUPS list wins, then the tool's module default. Pure
+    function (no server access) so tests can probe it directly.
+    """
+    group = NAME_TO_GROUP.get(name)
+    if group:
+        return group
+    if module:
+        group = MODULE_GROUPS.get(module.rsplit(".", 1)[-1])
+        if group:
+            return group
+    return None
+
+
+def categorize(tools):
+    """Split ``tools`` (``[{"name": ..., "module": ...}]``) into sections.
+
+    Returns ``(sections, uncategorized, stale)`` where ``sections`` maps section
+    name -> ordered tool names (only non-empty sections), ``uncategorized`` is
+    the sorted list of tools no rule claimed, and ``stale`` is the sorted list
+    of GROUPS entries that no longer exist in the registry.
+    """
+    names = {t["name"] for t in tools}
+    sections = {gname: [] for gname in GROUPS}
+    uncategorized = []
+    for tool in tools:
+        name = tool["name"]
+        group = classify(name, tool.get("module"))
+        if group is None:
+            uncategorized.append(name)
+        else:
+            sections[group].append(name)
+
+    # Curated order inside each section; module-fallback tools sort after them.
+    for gname, items in sections.items():
+        order = {n: i for i, n in enumerate(GROUPS[gname])}
+        items.sort(key=lambda n: (order.get(n, len(order)), n))
+    sections = {g: items for g, items in sections.items() if items}
+    stale = sorted(set(NAME_TO_GROUP) - names)
+    return sections, sorted(uncategorized), stale
+
+
+def _anchor(gname):
+    return gname.lower().replace(",", "").replace("&", "and") \
+                .replace("(", "").replace(")", "").replace(" ", "-")
+
+
+def render(sections, total):
+    """Build the FEATURES.md body for already-categorised sections."""
     lines = []
     lines.append("# AbleBridgePlus — Complete Feature & Tool Reference\n")
     lines.append(
@@ -247,50 +395,67 @@ def main():
                  "Regenerate with `python scripts/gen_features.py`.\n")
 
     lines.append("## Contents\n")
-    covered = set()
-    for gname, items in GROUPS.items():
-        present = [i for i in items if i in names]
-        covered.update(present)
-        if present:
-            anchor = gname.lower().replace(",", "").replace("&", "and") \
-                             .replace("(", "").replace(")", "").replace(" ", "-")
-            lines.append(f"- [{gname}](#{anchor}) — {len(present)}")
-    missing = sorted(names - covered)
-    if missing:
-        lines.append(f"- [Everything Else](#everything-else) — {len(missing)}")
+    for gname, items in sections.items():
+        lines.append(f"- [{gname}](#{_anchor(gname)}) — {len(items)}")
     lines.append("")
     lines.append("---\n")
 
-    for gname, items in GROUPS.items():
-        present = [i for i in items if i in names]
-        if not present:
-            continue
-        lines.append(f"## {gname} ({len(present)})\n")
+    for gname, items in sections.items():
+        lines.append(f"## {gname} ({len(items)})\n")
         desc = DESCRIBE.get(gname)
         if desc:
             lines.append(f"*{desc}*\n")
-        lines.append(" | ".join(f"`{t}`" for t in present))
-        lines.append("")
-
-    if missing:
-        lines.append(f"## Everything Else ({len(missing)})\n")
-        lines.append(" | ".join(f"`{t}`" for t in missing))
+        lines.append(" | ".join(f"`{t}`" for t in items))
         lines.append("")
 
     lines.append("---\n")
     lines.append("**See also:** [README](../README.md) · [Installation](INSTALLATION.md) · "
                  "[OpenCode setup](OPENCODE.md) · [Claude Desktop setup](CLAUDE_DESKTOP.md) · "
                  "[Architecture](ARCHITECTURE.md)\n")
+    return "\n".join(lines)
 
-    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "docs", "FEATURES.md")
+
+def main():
+    from MCP_Server.server import MCPServer
+
+    srv = MCPServer()
+    registry = srv.tool_registry
+    tools = []
+    for tool in registry.get_all_tools():
+        func = registry.get_tool(tool["name"])
+        tools.append({
+            "name": tool["name"],
+            "module": getattr(func, "__module__", "") or "",
+        })
+    total = len(tools)
+
+    sections, uncategorized, stale = categorize(tools)
+
+    if uncategorized:
+        print(f"ERROR: {len(uncategorized)} tool(s) have no category — "
+              "docs/FEATURES.md was NOT written:", file=sys.stderr)
+        for name in uncategorized:
+            print(f"  - {name}", file=sys.stderr)
+        print("Add each to GROUPS in scripts/gen_features.py, or map its module "
+              "in MODULE_GROUPS.", file=sys.stderr)
+        return 1
+
+    covered = sum(len(items) for items in sections.values())
+    if covered != total:
+        print(f"ERROR: sections cover {covered} tools but the registry has {total} "
+              "— a tool is listed twice or dropped.", file=sys.stderr)
+        return 1
+
+    out = os.path.join(ROOT, "docs", "FEATURES.md")
     with open(out, "w", encoding="utf-8", newline="") as f:
-        f.write("\n".join(lines))
-    print(f"docs/FEATURES.md written: {total} tools covered, "
-          f"{len(missing)} uncategorized")
-    if missing:
-        print("uncategorized:", ", ".join(missing))
+        f.write(render(sections, total))
+    print(f"docs/FEATURES.md written: {total} tools covered, 0 uncategorized, "
+          f"{len(sections)} sections")
+    if stale:
+        print(f"warning: {len(stale)} mapped tool(s) are not in the registry: "
+              f"{', '.join(stale)}", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
