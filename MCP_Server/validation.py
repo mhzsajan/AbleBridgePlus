@@ -2,6 +2,7 @@
 Input Validation for AbleBridgePlus MCP Server.
 """
 
+import math
 from typing import Any, Dict, List, Optional, Union
 from MCP_Server.constants import (
     MIDI_NOTE_MIN, MIDI_NOTE_MAX,
@@ -49,7 +50,7 @@ def validate_track_index(track_index: Any, allow_negative: bool = False) -> int:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(track_index, int):
+    if not isinstance(track_index, int) or isinstance(track_index, bool):
         raise ValidationError(f"Track index must be an integer, got {type(track_index).__name__}")
     
     if not allow_negative and track_index < 0:
@@ -71,7 +72,7 @@ def validate_clip_index(clip_index: Any) -> int:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(clip_index, int):
+    if not isinstance(clip_index, int) or isinstance(clip_index, bool):
         raise ValidationError(f"Clip index must be an integer, got {type(clip_index).__name__}")
     
     if clip_index < 0:
@@ -93,7 +94,7 @@ def validate_device_index(device_index: Any) -> int:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(device_index, int):
+    if not isinstance(device_index, int) or isinstance(device_index, bool):
         raise ValidationError(f"Device index must be an integer, got {type(device_index).__name__}")
     
     if device_index < 0:
@@ -115,7 +116,7 @@ def validate_midi_note(note: Any) -> int:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(note, int):
+    if not isinstance(note, int) or isinstance(note, bool):
         raise ValidationError(f"MIDI note must be an integer, got {type(note).__name__}")
     
     if note < MIDI_NOTE_MIN or note > MIDI_NOTE_MAX:
@@ -137,7 +138,7 @@ def validate_velocity(velocity: Any) -> int:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(velocity, int):
+    if not isinstance(velocity, int) or isinstance(velocity, bool):
         raise ValidationError(f"Velocity must be an integer, got {type(velocity).__name__}")
     
     if velocity < MIDI_VELOCITY_MIN or velocity > MIDI_VELOCITY_MAX:
@@ -159,7 +160,7 @@ def validate_cc(cc: Any) -> int:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(cc, int):
+    if not isinstance(cc, int) or isinstance(cc, bool):
         raise ValidationError(f"MIDI CC must be an integer, got {type(cc).__name__}")
     
     if cc < MIDI_CC_MIN or cc > MIDI_CC_MAX:
@@ -184,13 +185,19 @@ def validate_value(value: Any, min_val: float, max_val: float, name: str = "valu
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValidationError(f"{name} must be a number, got {type(value).__name__}")
+    try:
+        numeric = float(value)
+    except (OverflowError, ValueError):
+        raise ValidationError(f"{name} must be a finite number, got {value}")
+    if not math.isfinite(numeric):
+        raise ValidationError(f"{name} must be a finite number, got {value}")
     
-    if value < min_val or value > max_val:
+    if numeric < min_val or numeric > max_val:
         raise ValidationError(f"{name} must be between {min_val} and {max_val}, got {value}")
     
-    return float(value)
+    return numeric
 
 
 def validate_time(time: Any, name: str = "time") -> float:
@@ -207,13 +214,19 @@ def validate_time(time: Any, name: str = "time") -> float:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(time, (int, float)):
+    if isinstance(time, bool) or not isinstance(time, (int, float)):
         raise ValidationError(f"{name} must be a number, got {type(time).__name__}")
+    try:
+        numeric = float(time)
+    except (OverflowError, ValueError):
+        raise ValidationError(f"{name} must be a finite number, got {time}")
+    if not math.isfinite(numeric):
+        raise ValidationError(f"{name} must be a finite number, got {time}")
     
-    if time < 0:
+    if numeric < 0:
         raise ValidationError(f"{name} must be non-negative, got {time}")
     
-    return float(time)
+    return numeric
 
 
 def validate_duration(duration: Any) -> float:
@@ -229,13 +242,19 @@ def validate_duration(duration: Any) -> float:
     Raises:
         ValidationError: If validation fails
     """
-    if not isinstance(duration, (int, float)):
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
         raise ValidationError(f"Duration must be a number, got {type(duration).__name__}")
+    try:
+        numeric = float(duration)
+    except (OverflowError, ValueError):
+        raise ValidationError(f"Duration must be a finite number, got {duration}")
+    if not math.isfinite(numeric):
+        raise ValidationError(f"Duration must be a finite number, got {duration}")
     
-    if duration <= 0:
+    if numeric <= 0:
         raise ValidationError(f"Duration must be positive, got {duration}")
     
-    return float(duration)
+    return numeric
 
 
 def validate_notes(notes: Any) -> List[Dict]:
@@ -324,9 +343,22 @@ def validate_automation_points(points: Any) -> List[Dict]:
         if 'value' not in point:
             raise ValidationError(f"Automation point {i} missing required field 'value'")
         
+        raw_value = point['value']
+        if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+            raise ValidationError(
+                f"Automation point {i} value must be a number, got {type(raw_value).__name__}")
+        try:
+            value = float(raw_value)
+        except (OverflowError, ValueError):
+            raise ValidationError(
+                f"Automation point {i} value must be a finite number, got {raw_value}")
+        if not math.isfinite(value):
+            raise ValidationError(
+                f"Automation point {i} value must be a finite number, got {raw_value}")
+        
         validated_point = {
             'time': validate_time(point['time'], f"Automation point {i} time"),
-            'value': float(point['value'])
+            'value': value
         }
         
         validated_points.append(validated_point)
@@ -452,7 +484,7 @@ def validate_optional(value: Any, validator_func, default: Any = None) -> Any:
 
 def _validate_index(value: Any, name: str = "index") -> int:
     """Alias for validate_track_index: generic non-negative index check."""
-    if not isinstance(value, int):
+    if not isinstance(value, int) or isinstance(value, bool):
         raise ValidationError(f"{name} must be an integer, got {type(value).__name__}")
     if value < 0:
         raise ValidationError(f"{name} must be non-negative, got {value}")

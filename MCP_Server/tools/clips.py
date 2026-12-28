@@ -5,7 +5,10 @@ from mcp.server.fastmcp import Context
 from MCP_Server import capabilities
 from MCP_Server.tools._base import _tool_handler
 from MCP_Server.connections.ableton import get_ableton_connection
-from MCP_Server.validation import _validate_index, _validate_index_allow_negative, _validate_range, _validate_notes
+from MCP_Server.validation import (
+    _validate_index, _validate_index_allow_negative, _validate_range,
+    _validate_notes, validate_time, validate_duration,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +152,7 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
-        _validate_notes(notes)
+        notes = _validate_notes(notes)
         ableton = get_ableton_connection()
         result = ableton.send_command("add_notes_to_clip", {
             "track_index": track_index,
@@ -183,6 +186,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        if not isinstance(notes, list):
+            raise ValueError(f"notes must be a list, got {type(notes).__name__}.")
         if not notes:
             return "No notes provided"
         for i, note in enumerate(notes):
@@ -192,6 +197,20 @@ def register_tools(mcp):
                 _validate_range(note["pitch"], f"note {i} pitch", 0, 127)
             if "velocity" in note:
                 _validate_range(note["velocity"], f"note {i} velocity", 1, 127)
+            if "start_time" in note:
+                validate_time(note["start_time"], f"note {i} start_time")
+            if "duration" in note:
+                validate_duration(note["duration"])
+            if "mute" in note and not isinstance(note["mute"], bool):
+                raise ValueError(f"note {i} mute must be a boolean.")
+            if "probability" in note:
+                _validate_range(note["probability"], f"note {i} probability", 0.0, 1.0)
+            if "velocity_deviation" in note:
+                _validate_range(note["velocity_deviation"],
+                                f"note {i} velocity_deviation", -127.0, 127.0)
+            if "release_velocity" in note:
+                _validate_range(note["release_velocity"],
+                                f"note {i} release_velocity", 0, 127)
         ableton = get_ableton_connection()
         result = ableton.send_command("add_notes_extended", {
             "track_index": track_index,
@@ -259,6 +278,8 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
+        start_time = validate_time(start_time, "start_time")
+        time_span = validate_time(time_span, "time_span")
         ableton = get_ableton_connection()
         result = ableton.send_command("get_notes_extended", {
             "track_index": track_index,
@@ -1014,7 +1035,8 @@ def register_tools(mcp):
                 raise ValueError(f"signature_numerator must be a positive integer, got {signature_numerator}.")
             params["signature_numerator"] = signature_numerator
         if signature_denominator is not None:
-            if signature_denominator not in (1, 2, 4, 8, 16, 32):
+            if (isinstance(signature_denominator, bool)
+                    or signature_denominator not in (1, 2, 4, 8, 16, 32)):
                 raise ValueError(f"signature_denominator must be one of 1, 2, 4, 8, 16, 32, got {signature_denominator}.")
             params["signature_denominator"] = signature_denominator
         if ram_mode is not None:

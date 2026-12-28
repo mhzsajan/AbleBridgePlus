@@ -5,7 +5,17 @@ from typing import List, Dict, Optional
 from mcp.server.fastmcp import Context
 from MCP_Server.tools._base import _tool_handler
 from MCP_Server.connections.ableton import CommandError, get_ableton_connection
-from MCP_Server.validation import _validate_index, _validate_range, _validate_automation_points, _reduce_automation_points
+from MCP_Server.constants import MAX_AUTOMATION_POINTS
+from MCP_Server.validation import (
+    _validate_index, _validate_range, _validate_automation_points,
+    _reduce_automation_points, validate_time,
+)
+
+_CURVE_TYPES = (
+    "sine", "cosine", "exponential", "logarithmic", "linear", "triangle",
+    "sawtooth", "s_curve", "ease_in", "ease_out", "ease_in_out", "square",
+    "pulse", "random",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +84,10 @@ def _available_track_parameters(ableton, track_index: int) -> List[str]:
         return names
     if not isinstance(track_info, dict):
         return names
-    devices = [d for d in track_info.get("devices", [])[:_MAX_LISTED_DEVICES]
+    raw_devices = track_info.get("devices")
+    if not isinstance(raw_devices, list):
+        return names
+    devices = [d for d in raw_devices[:_MAX_LISTED_DEVICES]
                if isinstance(d, dict)]
     for position, device in enumerate(devices):
         device_index = device.get("index", position)
@@ -87,7 +100,10 @@ def _available_track_parameters(ableton, track_index: int) -> List[str]:
             continue
         if not isinstance(params, dict):
             continue
-        for param in params.get("parameters", []):
+        param_list = params.get("parameters")
+        if not isinstance(param_list, list):
+            continue
+        for param in param_list:
             name = param.get("name") if isinstance(param, dict) else None
             if name and name not in names:
                 names.append(name)
@@ -149,7 +165,7 @@ def register_tools(mcp):
         parameter_name = _clean_parameter_name(parameter_name)
         if parameter_name is None:
             return _blank_parameter_error(track_index)
-        _validate_automation_points(automation_points)
+        automation_points = _validate_automation_points(automation_points)
         automation_points = _reduce_automation_points(automation_points)
         ableton = get_ableton_connection()
         try:
@@ -275,7 +291,7 @@ def register_tools(mcp):
         parameter_name = _clean_parameter_name(parameter_name)
         if parameter_name is None:
             return _blank_parameter_error(track_index)
-        _validate_automation_points(automation_points)
+        automation_points = _validate_automation_points(automation_points)
         automation_points = _reduce_automation_points(automation_points)
         ableton = get_ableton_connection()
         try:
@@ -310,6 +326,8 @@ def register_tools(mcp):
         - end_time: End time in beats
         """
         _validate_index(track_index, "track_index")
+        start_time = validate_time(start_time, "start_time")
+        end_time = validate_time(end_time, "end_time")
         if start_time >= end_time:
             # Was returned as a plain string, which _tool_handler wrapped in a
             # status "ok" envelope: an invalid range looked like success.
@@ -350,6 +368,19 @@ def register_tools(mcp):
         parameter_name = _clean_parameter_name(parameter_name)
         if parameter_name is None:
             return _blank_parameter_error(track_index)
+        if curve_type not in _CURVE_TYPES:
+            raise ValueError(
+                f"Unknown curve_type '{curve_type}'. Valid: {', '.join(_CURVE_TYPES)}")
+        if isinstance(points, bool) or not isinstance(points, int):
+            raise ValueError(f"points must be an integer, got {type(points).__name__}")
+        if points < 1 or points > MAX_AUTOMATION_POINTS:
+            raise ValueError(
+                f"points must be between 1 and {MAX_AUTOMATION_POINTS}, got {points}")
+        start_value = _validate_range(start_value, "start_value", 0.0, 1.0)
+        end_value = _validate_range(end_value, "end_value", 0.0, 1.0)
+        if (isinstance(cycles, bool) or not isinstance(cycles, (int, float))
+                or not math.isfinite(float(cycles)) or cycles < 0):
+            raise ValueError("cycles must be a finite, non-negative number")
 
         # Get clip length
         ableton = get_ableton_connection()
@@ -357,12 +388,17 @@ def register_tools(mcp):
             "track_index": track_index,
             "clip_index": clip_index,
         })
-        clip_length = clip_info.get("length", 4.0)
+        try:
+            clip_length = float(clip_info.get("length", 4.0))
+        except (TypeError, ValueError):
+            clip_length = 4.0
+        if not math.isfinite(clip_length) or clip_length <= 0:
+            clip_length = 4.0
 
         automation_points = []
         for i in range(points):
             t = i / max(1, points - 1)  # normalized 0..1
-            time = t * clip_length
+            point_time = t * clip_length
 
             if curve_type == "linear":
                 value = start_value + (end_value - start_value) * t
@@ -406,18 +442,21 @@ def register_tools(mcp):
             elif curve_type == "random":
                 import random
                 value = start_value + (end_value - start_value) * random.random()
-            else:
-                raise ValueError(f"Unknown curve_type '{curve_type}'")
 
             value = max(0.0, min(1.0, value))
-            automation_points.append({"time": time, "value": value})
+            automation_points.append({"time": point_time, "value": value})
 
-        ableton.send_command("create_clip_automation", {
-            "track_index": track_index,
-            "clip_index": clip_index,
-            "parameter_name": parameter_name,
-            "automation_points": automation_points,
-        })
+        try:
+            ableton.send_command("create_clip_automation", {
+                "track_index": track_index,
+                "clip_index": clip_index,
+                "parameter_name": parameter_name,
+                "automation_points": automation_points,
+            })
+        except CommandError as e:
+            if _is_unknown_parameter(e):
+                return _unknown_parameter_error(ableton, track_index, parameter_name)
+            raise
 
         return f"Created {curve_type} automation curve ({points} points) for '{parameter_name}' on track {track_index} clip {clip_index}"
 
@@ -478,6 +517,7 @@ def register_tools(mcp):
         parameter_name = _clean_parameter_name(parameter_name)
         if parameter_name is None:
             return _blank_parameter_error(track_index)
+        time = validate_time(time, "time")
         ableton = get_ableton_connection()
         result = ableton.send_command("get_clip_automation_value", {
             "track_index": track_index, "clip_index": clip_index,
@@ -502,6 +542,10 @@ def register_tools(mcp):
         parameter_name = _clean_parameter_name(parameter_name)
         if parameter_name is None:
             return _blank_parameter_error(track_index)
+        if (isinstance(sample_count, bool) or not isinstance(sample_count, int)
+                or sample_count < 2 or sample_count > 512):
+            raise ValueError(
+                f"sample_count must be an integer between 2 and 512, got {sample_count}")
         ableton = get_ableton_connection()
         result = ableton.send_command("get_clip_automation_hires", {
             "track_index": track_index, "clip_index": clip_index,
@@ -526,6 +570,23 @@ def register_tools(mcp):
         parameter_name = _clean_parameter_name(parameter_name)
         if parameter_name is None:
             return _blank_parameter_error(track_index)
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("steps must be a non-empty list of "
+                             "{time, value, duration} objects")
+        for i, step in enumerate(steps):
+            if not isinstance(step, dict):
+                raise ValueError(f"Step {i} must be a dictionary")
+            for field in ("time", "value", "duration"):
+                if field not in step:
+                    continue
+                raw = step[field]
+                if (isinstance(raw, bool) or not isinstance(raw, (int, float))
+                        or not math.isfinite(float(raw))):
+                    raise ValueError(
+                        f"Step {i} {field} must be a finite number, got {raw!r}")
+                if field in ("time", "duration") and raw < 0:
+                    raise ValueError(
+                        f"Step {i} {field} must be non-negative, got {raw}")
         ableton = get_ableton_connection()
         result = ableton.send_command("create_step_automation", {
             "track_index": track_index, "clip_index": clip_index,
