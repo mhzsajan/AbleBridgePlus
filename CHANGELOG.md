@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-28
+
+### Added
+- **`show_preflight` — read-only show-readiness audit (496th tool).** One call answers "is this
+  Live Set safe to play tonight?" and returns `pass` / `warn` / `fail` with a per-check breakdown:
+  devices on group tracks, tracks routed to a target Live no longer offers, clips playing on muted
+  tracks, solo+mute collisions, declared external endpoints (OSC `[ip:port]`, VSync/Videosync,
+  AbleSet, NDI/Resolume, MIDI CC), browser-cache staleness and version consistency across
+  `pyproject.toml` / `MCP_Server/version.py` / `AbleBridgePlus/version.py`. Every check is
+  isolated, so one failure cannot abort the report. See `docs/PREFLIGHT.md`.
+- `send_command(..., quiet_errors=True)` for capability probes that are *expected* to fail on some
+  Live builds, so a missing API no longer looks like a malfunction in the log.
+- **Usable tool-sweep harness.** Incremental report, per-tool filters and honest
+  pass/fail/skip buckets (5s timeouts with prefilters), and a hard safety rule:
+  the sweep **never mutates a live set without `--write`**.
+- **Central capabilities registry.** One registry for Live-build support probes,
+  replacing ad-hoc per-tool probing.
+- **CI + release tooling.** GitHub Actions test workflow, declared dev
+  dependencies, and `bump_version.py` for version bumps; `FEATURES.md` tool
+  categorisation completed, with the generator failing loudly on drift.
+
 ### Fixed
 - **CRITICAL: a rollback silently flattened the entire mix.** `checkpoints.restore()` sent
   track levels under the key `"value"`, while the remote dispatcher reads `"volume"` / `"pan"`
@@ -26,30 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"M4L bridge not available: …"`, sending operators to inspect a Max device while Live was
   down. M4L has its own `M4LUnavailable` type, so the message now says
   `"Ableton connection: …"`.
-
-### Changed
-- `ABLEBRIDGE_CACHE_DIR` overrides the state cache location (default unchanged), so tests and
-  secondary instances no longer write to the live `~/.ablebridge/cache`.
-- `show_preflight` gained an active `endpoint_reachability` check (9 checks total): it probes
-  endpoints declared in track names and reports `reachable` / `unreachable` / `unknown`. Route
-  errors (`EHOSTUNREACH`, `ENETUNREACH`) and `EPIPE` on a connected UDP socket count as evidence
-  of unreachability; timeouts and DNS failures stay `unknown` and never change the verdict.
-  Unreachable endpoints warn rather than fail, since gear may legitimately be off.
-
-## [0.10.0] - 2026-12-10
-
-### Added
-- **`show_preflight` — read-only show-readiness audit (496th tool).** One call answers "is this
-  Live Set safe to play tonight?" and returns `pass` / `warn` / `fail` with a per-check breakdown:
-  devices on group tracks, tracks routed to a target Live no longer offers, clips playing on muted
-  tracks, solo+mute collisions, declared external endpoints (OSC `[ip:port]`, VSync/Videosync,
-  AbleSet, NDI/Resolume, MIDI CC), browser-cache staleness and version consistency across
-  `pyproject.toml` / `MCP_Server/version.py` / `AbleBridgePlus/version.py`. Every check is
-  isolated, so one failure cannot abort the report. See `docs/PREFLIGHT.md`.
-- `send_command(..., quiet_errors=True)` for capability probes that are *expected* to fail on some
-  Live builds, so a missing API no longer looks like a malfunction in the log.
-
-### Fixed
 - **`get_track_delay` / `set_track_delay` on Live 12.4.2.** `MixerDevice.track_delay` is absent
   from that version's Python API, so both tools raised and logged an ERROR on every call. The
   capability is now probed once, cached, and reported as `status: "unsupported"` with the
@@ -68,9 +65,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of scattered raw errors, and `doctor` states plainly that the device file is missing.
 - `clear_track_automation` returned `"Error: …"` as a *successful* result for `start_time >=
   end_time`; it now raises and produces a proper `Invalid input` envelope.
+- **Tool sweep could mutate a live set.** The sweep harness now refuses to run
+  mutating tools against a live set unless `--write` is passed explicitly.
+
+### Changed
+- `ABLEBRIDGE_CACHE_DIR` overrides the state cache location (default unchanged), so tests and
+  secondary instances no longer write to the live `~/.ablebridge/cache`.
+- `show_preflight` gained an active `endpoint_reachability` check (9 checks total): it probes
+  endpoints declared in track names and reports `reachable` / `unreachable` / `unknown`. Route
+  errors (`EHOSTUNREACH`, `ENETUNREACH`) and `EPIPE` on a connected UDP socket count as evidence
+  of unreachability; timeouts and DNS failures stay `unknown` and never change the verdict.
+  Unreachable endpoints warn rather than fail, since gear may legitimately be off.
 
 ### Notes
-- Test suite grew 180 → 239 tests, all offline (mocked client).
+- Test suite grew 180 → 382 tests, all offline (mocked client).
 - A blank-name automation call still triggers the structural-mutation auto-checkpoint before the
   guard runs. That ordering is deliberate: the checkpoint must precede every structural mutation,
   and reordering it to save round-trips on invalid input would weaken the safety guarantee.
