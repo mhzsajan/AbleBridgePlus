@@ -12,6 +12,29 @@ from typing import Any, Dict, List, Optional
 from dataclasses import dataclass, field
 from datetime import datetime
 
+
+def _parse_cached_datetime(value):
+    """Restore a datetime written by ``_save_cache`` (ISO-8601 string).
+
+    ``last_updated`` is serialised with ``isoformat()``; loading it back as a
+    raw string made ``get_state()`` raise ``AttributeError: 'str' object has
+    no attribute 'isoformat'`` after a server restart.
+    """
+    if value is None or isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            return datetime.fromisoformat(text)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Module-level state (shared by the ported tool modules via
 # ``import MCP_Server.state as state``).  Accessors like
@@ -136,8 +159,13 @@ class GlobalState:
                     # Update state from cache
                     if 'session' in cache_data:
                         for key, value in cache_data['session'].items():
-                            if hasattr(self.session, key):
-                                setattr(self.session, key, value)
+                            if not hasattr(self.session, key):
+                                continue
+                            if key == 'last_updated':
+                                value = _parse_cached_datetime(value)
+                                if value is None:
+                                    continue
+                            setattr(self.session, key, value)
             except Exception as e:
                 # MUST be stderr, never stdout: in stdio transport mode stdout
                 # IS the JSON-RPC channel, and a stray line here makes the client
