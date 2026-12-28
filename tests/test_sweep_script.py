@@ -441,12 +441,12 @@ def test_main_allow_empty_setup_continues(monkeypatch, tmp_path):
 
 def test_main_exits_1_on_a_real_bug(monkeypatch, tmp_path):
     def handler(name, args):
-        if name == "explode_tool":
+        if name == "get_explode_tool":
             return _err(-32603, "KeyError: 'clip'")
         return _resp("fine")
 
     code, server, report = _run_main(
-        monkeypatch, tmp_path, ["get_tempo", "explode_tool"], handler, [])
+        monkeypatch, tmp_path, ["get_tempo", "get_explode_tool"], handler, [])
     assert code == 1
     text = report.read_text()
     assert "--- EXCEPTIONS (likely bugs) ---" in text and "explode_tool" in text
@@ -460,7 +460,7 @@ def test_main_precondition_cascade_is_not_a_failure(monkeypatch, tmp_path):
         return _err(-32603, "No clip in slot (track=0, clip=0)")
 
     code, _, report = _run_main(
-        monkeypatch, tmp_path, ["clip_a", "clip_b"], handler, [])
+        monkeypatch, tmp_path, ["get_clip_a", "get_clip_b"], handler, [])
     assert code == 0
     text = report.read_text()
     assert "[2] No clip in slot (track=0, clip=0)" in text.split("--- PRECONDITION-GATED")[1]
@@ -472,7 +472,7 @@ def test_main_records_timeouts(monkeypatch, tmp_path):
         return _resp("late")
 
     code, _, report = _run_main(
-        monkeypatch, tmp_path, ["slow_tool"], slow, ["--timeout", "0.05"])
+        monkeypatch, tmp_path, ["get_slow_tool"], slow, ["--timeout", "0.05"])
     assert code == 1
     text = report.read_text()
     assert "slow_tool" in text and "no response in 0.05s" in text
@@ -583,3 +583,70 @@ def test_write_flag_still_allows_declared_writes():
 
     # SAFE_WRITES members are the ones --write deliberately re-enables.
     assert classify_skip("set_tempo", allow_write=True) is None
+
+
+@pytest.mark.parametrize("name", [
+    # mutation verbs that were missing from the old _LOOKS_MUTATING regex
+    "rollback", "safe_experiment", "restore_checkpoint", "setup_send_return",
+    "batch_set_mixer", "batch_set_hidden_parameters", "batch_set_follow_actions",
+    "humanize_notes", "transform_notes", "randomize_clip_notes",
+    "copy_notes_between_clips", "modify_clip_notes", "harmonize_melody",
+    "quantize_to_scale", "transpose_clip_notes", "euclidean_rhythm",
+    "scale_constrained_generate", "stutter_effect", "clip_to_grid",
+    "grid_to_clip", "build_chord_progression", "build_bassline_for_progression",
+    "build_song_skeleton", "audio_clip_to_midi", "hum_to_clip",
+    "produce_idea_from_prompt", "smart_freeze", "match_reference_track",
+    "match_reference_mix", "tap_tempo", "re_enable_automation",
+    "zoom_scroll_view", "end_undo_step", "jump_in_running_session_clip",
+    "jump_to_locator", "jump_to_next_locator", "jump_to_prev_locator",
+    "jump_to_cue", "navigate_playback", "disarm_track", "select_all_notes",
+    "deselect_all_notes", "clip_scrub", "clip_scrub_native", "clip_stop_scrub",
+    "device_ab_compare", "video_failover", "activate_backup_preset",
+    "optimize_performance", "configure_plugin", "preview_browser_item",
+    "remember_preference", "forget_preference", "get_session_snapshot",
+])
+def test_unclassified_or_mutating_names_never_run_without_write(name):
+    skip = st.classify_skip(name, allow_write=False)
+    assert skip is not None, f"{name} would run in a read-only sweep"
+    assert skip[0] in ("read-only", "destructive")
+
+
+@pytest.mark.parametrize("name", ["rollback", "safe_experiment", "restore_checkpoint"])
+def test_restore_tools_are_destructive_even_with_write(name):
+    assert st.classify_skip(name, allow_write=True)[0] == "destructive"
+
+
+def test_safe_arg_tables_match_registered_schemas(monkeypatch, tmp_path):
+    """Hand-written sweep args must not be stale (unknown args -> -32602)."""
+    monkeypatch.setenv("ABLEBRIDGE_CACHE_DIR", str(tmp_path))
+    from MCP_Server.server import MCPServer
+
+    registry = MCPServer().tool_registry
+    tools = {t["name"]: t for t in registry.get_all_tools()}
+    problems = []
+    for table_name, table in (("SAFE_ARGS", st.SAFE_ARGS),
+                              ("SAFE_WRITES", st.SAFE_WRITES)):
+        for name, args in table.items():
+            if name not in tools:
+                continue  # stale entry for a tool that no longer exists
+            schema = tools[name].get("inputSchema", {}) or {}
+            props = schema.get("properties", {}) or {}
+            extra = sorted(k for k in args if k not in props)
+            missing = sorted(k for k in (schema.get("required") or [])
+                             if k not in args)
+            if extra or missing:
+                problems.append((table_name, name, extra, missing))
+    assert problems == []
+
+
+def test_unavailable_status_is_bucketed_as_unsupported():
+    status, message = st.classify_result(json.dumps({
+        "status": "unavailable", "reason": "M4L device absent", "fix": "add it"}))
+    assert status == st.UNSUPPORTED
+    assert "M4L device absent" in message
+
+
+def test_retarget_clip_args_uses_clip_index_not_only_the_name():
+    args = {"track_index": 0, "clip_index": 0}
+    assert st.retarget_clip_args("get_warp_markers", args, 3, 2) == {
+        "track_index": 3, "clip_index": 2}

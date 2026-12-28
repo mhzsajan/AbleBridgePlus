@@ -121,11 +121,14 @@ DESTRUCTIVE = {
     'assign_cc_channel', 'set_plugin_parameter_cc', 'send_raw_cc',
     'set_dmx_channel', 'configure_spout', 'play_video_clip',
     'delete_video_clip', 'create_video_clip',
+    # undo/restore tools must never be swept, even with --write
+    'rollback', 'restore_checkpoint', 'safe_experiment',
 }
 
 # Hand-crafted safe arguments per tool (must be non-destructive)
 SAFE_ARGS: Dict[str, Dict[str, Any]] = {
     'get_track_info': {'track_index': 0},
+    'get_device_presets': {'track_index': 0, 'device_index': 0},
     'get_track_by_name': {'name': '1-MIDI'},
     'get_all_tracks_info': {},
     'get_return_tracks_info': {},
@@ -187,9 +190,8 @@ SAFE_ARGS: Dict[str, Dict[str, Any]] = {
     'list_video_presets': {},
     'get_lighting_presets': {},
     'get_video_presets_list': {},
-    'get_device_presets': {},
     'list_instrument_rack_presets': {},
-    'get_cc_map': {'plugin_name': 'arturia_analog_lab', 'parameter_name': 'cutoff'},
+    'get_cc_map': {'track_index': 0},
     'list_cc_maps': {},
     'get_midi_mappings': {},
     'get_highlighted_clip_slot': {},
@@ -244,11 +246,11 @@ SAFE_WRITES = {
     'set_tempo': {'tempo': 120.0},
     'set_metronome': {'enabled': False},
     'set_cue_volume': {'value': 0.5},
-    'set_track_volume': {'track_index': 0, 'value': 0.8},
+    'set_track_volume': {'track_index': 0, 'volume': 0.8},
     'set_track_pan': {'track_index': 0, 'value': 0.0},
     'set_track_mute': {'track_index': 0, 'mute': False},
     'set_track_solo': {'track_index': 0, 'solo': False},
-    'set_master_volume': {'value': 0.8},
+    'set_master_volume': {'volume': 0.8},
     'set_crossfader': {'value': 0.5},
     'set_show_tempo': {'tempo': 120},
     'start_show_clock': {'tempo': 120},
@@ -267,7 +269,7 @@ SAFE_WRITES = {
     'set_device_enabled': {'track_index': 0, 'device_index': 0, 'enabled': True},
     'set_macro_value': {'macro_id': '0', 'value': 0.5},
     'set_panning_mode': {'track_index': 0, 'mode': 0},
-    'set_split_stereo_pan': {'track_index': 0, 'value': 0.0},
+    'set_split_stereo_pan': {'track_index': 0, 'left': 0.0, 'right': 0.0},
     'set_crossfade_assign': {'track_index': 0, 'assign': 0},
     'set_track_delay': {'track_index': 0, 'delay': 0.0},
     'set_track_send': {'track_index': 0, 'send_index': 0, 'value': 0.0},
@@ -275,18 +277,19 @@ SAFE_WRITES = {
     'set_track_color': {'track_index': 0, 'color_index': 0},
     'set_clip_color': {'track_index': 0, 'clip_index': 0, 'color_index': 0},
     'set_clip_looping': {'track_index': 0, 'clip_index': 0, 'looping': False},
-    'set_clip_grid': {'track_index': 0, 'clip_index': 0, 'grid': 16},
+    'set_clip_grid': {'track_index': 0, 'clip_index': 0, 'grid_quantization': 16},
     'set_track_monitoring': {'track_index': 0, 'state': 0},
     'set_track_fold': {'track_index': 0, 'fold_state': False},
-    'set_track_routing': {'track_index': 0, 'routing_type': 'input', 'source': 'Ext. In'},
+    'set_track_routing': {'track_index': 0},
     'set_groove_settings': {'groove_amount': 0.0},
     'set_show_clock': {},
     'set_warp_mode': {'track_index': 0, 'clip_index': 0, 'warp_mode': 'beats'},
     'set_clip_warp': {'track_index': 0, 'clip_index': 0, 'warping_enabled': False},
     'set_clip_legato': {'track_index': 0, 'clip_index': 0, 'legato': False},
     'set_clip_launch_mode': {'track_index': 0, 'clip_index': 0, 'launch_mode': 0},
-    'set_clip_start_end': {'track_index': 0, 'clip_index': 0, 'start': 0, 'end': 4},
-    'set_scene_tempo': {'scene_index': 0, 'tempo': None},
+    'set_clip_start_end': {'track_index': 0, 'clip_index': 0,
+                           'start_marker': 0, 'end_marker': 4},
+    'set_scene_tempo': {'scene_index': 0, 'tempo': 120.0},
     'set_loop_start': {'position': 0},
     'set_loop_end': {'position': 4},
     'set_loop_length': {'length': 4},
@@ -397,6 +400,34 @@ _LOOKS_MUTATING = re.compile(
 )
 
 
+# Positive read-only classification. A plain sweep must never mutate a live
+# set, and a denylist of write-shaped names was repeatedly incomplete (tools
+# like `humanize_notes`, `rollback`, `setup_send_return`, `batch_set_mixer` and
+# `tap_tempo` do not start with a standard mutation verb). Anything whose name
+# is not recognisably a read-only query is therefore skipped unless --write.
+_READ_ONLY_PREFIXES = (
+    'get_', 'list_', 'analyze_', 'compare_', 'search_', 'detect_', 'find_',
+    'measure_', 'suggest_', 'probe_', 'scan_', 'ping_',
+)
+_READ_ONLY_NAMES = frozenset({
+    'doctor', 'show_preflight', 'session_integrity_report', 'autopilot_status',
+    'checkpoint_diff', 'recall_preferences',
+    'clip_beat_to_sample_time', 'clip_sample_to_beat_time',
+})
+# Read-shaped names that still write to disk (snapshot file in the home dir).
+_NEVER_READ_ONLY = frozenset({'get_session_snapshot', 'get_m4l_status'})
+
+
+def _looks_read_only(name: str) -> bool:
+    """True only for names positively classified as read-only queries."""
+    if name in _NEVER_READ_ONLY:
+        return False
+    if name in _READ_ONLY_NAMES:
+        return True
+    return (name.startswith(_READ_ONLY_PREFIXES)
+            and not _LOOKS_MUTATING.search(name))
+
+
 def classify_skip(
     name: str,
     *,
@@ -415,12 +446,14 @@ def classify_skip(
         return ('destructive', 'creates/deletes/fires — out of scope for a sweep')
     if quick and name in SLOW_TOOLS:
         return ('quick', 'slow tool skipped by --quick')
-    if not allow_write and (name in SAFE_WRITES or _LOOKS_MUTATING.search(name)):
-        # DESTRUCTIVE/SAFE_WRITES are hand-maintained lists and were incomplete:
-        # a plain sweep once created a MIDI track, grouped and renamed tracks,
-        # added 21 clips and changed the tempo on a live set. A name-pattern
-        # guard is the backstop — anything that reads as a write needs --write.
-        return ('read-only', 'name implies a write; needs --write')
+    if not allow_write and (name in SAFE_WRITES or _LOOKS_MUTATING.search(name)
+                            or not _looks_read_only(name)):
+        # Positive allowlist only: DESTRUCTIVE/SAFE_WRITES are hand-maintained
+        # and were repeatedly incomplete. Anything not clearly a read query
+        # needs --write.
+        if name in SAFE_WRITES or _LOOKS_MUTATING.search(name):
+            return ('read-only', 'name implies a write; needs --write')
+        return ('read-only', 'not classified read-only; needs --write')
     return None
 
 
@@ -503,7 +536,7 @@ def retarget_clip_args(
     if not args or 'track_index' not in args:
         return args
     low = tool_name.lower()
-    if 'clip' not in low and 'note' not in low:
+    if ('clip_index' not in args and 'clip' not in low and 'note' not in low):
         return args
     retargeted = dict(args)
     retargeted['track_index'] = clip_track
@@ -579,7 +612,7 @@ def classify_result(
         status = BAD_ARGS if code == -32602 else EXCEPTION
     else:
         env = parse_envelope(text)
-        if env and (str(env.get('status', '')).lower() == UNSUPPORTED):
+        if env and (str(env.get('status', '')).lower() in (UNSUPPORTED, 'unavailable')):
             return UNSUPPORTED, message_from(text, None)
         if env and (str(env.get('status', '')).lower() in ('error', 'failed', 'failure')
                     or env.get('success') is False):
