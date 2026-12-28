@@ -189,7 +189,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `~` expansion, malformed-config fallback, and that the MCP writer uses the resolved
   path. Full suite: 180 passing.
 
-## [Unreleased] - 2026-11-17
+## [0.10.2] - 2026-12-28 - 2026-11-17
 
 ### Fixed (found by live testing 2026-11-17)
 - **`show_level_watch` meter units:** Live's master meters are LINEAR 0..1, not
