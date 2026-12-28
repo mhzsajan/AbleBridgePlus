@@ -43,7 +43,7 @@ GROUPS = {
     "Tracks": [
         "create_midi_track", "create_audio_track", "create_return_track",
         "create_instrument_track", "create_drum_track", "delete_track", "duplicate_track",
-        "group_tracks", "get_track_info", "get_all_tracks_info", "get_return_tracks",
+        "group_tracks", "get_track_info", "get_all_tracks_info", "find_track", "get_return_tracks",
         "get_return_tracks_info", "get_return_track_info", "get_master_track_info",
         "set_track_name", "set_track_color", "set_track_arm", "arm_track", "disarm_track",
         "set_implicit_arm", "set_track_monitoring", "set_track_routing", "get_track_routing",
@@ -123,7 +123,7 @@ GROUPS = {
     ],
     "Output Routing": [
         "get_current_output_routing", "save_output_preset", "apply_output_preset",
-        "list_output_presets", "delete_output_preset",
+        "verify_output_routing_profile", "list_output_presets", "delete_output_preset",
     ],
     "Browser, Search & Plugins": [
         "get_browser_tree", "get_browser_items_at_path", "search_browser", "load_sample",

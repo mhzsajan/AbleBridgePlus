@@ -56,6 +56,83 @@ def register_tools(mcp):
         return json.dumps(result)
 
     @mcp.tool()
+    @_tool_handler("finding tracks by name")
+    def find_track(ctx: Context, name: str, exact: bool = False) -> str:
+        """Find live tracks by name across regular, return and master tracks.
+
+        Search is case-insensitive substring matching by default; pass
+        exact=True to require the full track name (still case-insensitive).
+        Useful because track indices shift after set edits. Read-only.
+
+        Parameters:
+        - name: track name or partial name to search for
+        - exact: True = full-name match only; False (default) = substring
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("name must be a non-empty string")
+        needle = name.strip().casefold()
+
+        def _matches(candidate):
+            hay = str(candidate or "").casefold()
+            return hay == needle if exact else needle in hay
+
+        ableton = get_ableton_connection()
+        matches = []
+
+        all_info = ableton.send_command("get_all_tracks_info") or {}
+        for t in all_info.get("tracks", []) or []:
+            track_name = t.get("name", "")
+            if not _matches(track_name):
+                continue
+            matches.append({
+                "index": t.get("index"),
+                "name": track_name,
+                "kind": "track",
+                "is_group": bool(t.get("is_group_track", False)),
+                "is_return": False,
+                "is_master": False,
+                "is_audio": bool(t.get("is_audio", False)),
+                "is_midi": bool(t.get("is_midi", False)),
+                "mute": t.get("mute"),
+                "solo": t.get("solo"),
+            })
+
+        returns = ableton.send_command("get_return_tracks") or {}
+        for t in returns.get("return_tracks", []) or []:
+            track_name = t.get("name", "")
+            if not _matches(track_name):
+                continue
+            matches.append({
+                "index": t.get("index"),
+                "name": track_name,
+                "kind": "return",
+                "is_group": False,
+                "is_return": True,
+                "is_master": False,
+                "mute": t.get("mute"),
+                "solo": t.get("solo"),
+            })
+
+        master = ableton.send_command("get_master_track_info") or {}
+        master_name = master.get("name", "Master") or "Master"
+        if _matches(master_name):
+            matches.append({
+                "index": None,
+                "name": master_name,
+                "kind": "master",
+                "is_group": False,
+                "is_return": False,
+                "is_master": True,
+            })
+
+        return json.dumps({
+            "query": name.strip(),
+            "exact": exact,
+            "matches": matches,
+            "count": len(matches),
+        })
+
+    @mcp.tool()
     @_tool_handler("getting return tracks info")
     def get_return_tracks_info(ctx: Context) -> str:
         """Get detailed information about all return tracks (bulk query)."""

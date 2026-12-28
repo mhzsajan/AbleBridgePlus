@@ -88,9 +88,9 @@ You talk. The assistant understands. The bridge does the clicking.
 
 ### Do I need to learn anything?
 
-No. You don't memorize commands, and you don't learn 495 tool names. You say what
+No. You don't memorize commands, and you don't learn 498 tool names. You say what
 you want the way you'd say it to a producer sitting next to you. Under the hood
-there are 495 operations available across Live — that's a measure of depth, not
+there are 498 operations available across Live — that's a measure of depth, not
 something you have to study.
 
 ### Is it safe to let an AI touch my music?
@@ -325,7 +325,7 @@ AbleBridgePlus --transport tcp --tcp-port 9891
 </details>
 
 Guides: [OpenCode](docs/OPENCODE.md) · [Claude Desktop](docs/CLAUDE_DESKTOP.md) ·
-[Installation](docs/INSTALLATION.md) · [All 496 tools](docs/FEATURES.md)
+[Installation](docs/INSTALLATION.md) · [All 498 tools](docs/FEATURES.md)
 
 ---
 
@@ -334,7 +334,7 @@ Guides: [OpenCode](docs/OPENCODE.md) · [Claude Desktop](docs/CLAUDE_DESKTOP.md)
 ```
 ┌────────────────────────────┐
 │  AI client (MCP host)      │
-│  sees 496 tools            │
+│  sees 498 tools            │
 └─────────────┬──────────────┘
               │ MCP over stdio, or TCP :9891
               ▼
@@ -357,7 +357,7 @@ Three layers, and only the middle one talks to the outside world:
   Model is not thread-safe, so every LOM call is dispatched onto Live's main
   thread — the UI never freezes and the session never corrupts. An optional Max
   for Live bridge on UDP/OSC :9878–9882 handles real-time parameter writes.
-- **Outside Live**, the MCP server exposes 496 tools over stdio (what MCP clients
+- **Outside Live**, the MCP server exposes 498 tools over stdio (what MCP clients
   spawn) or TCP :9891 for multiple local clients and the web dashboard. The stdio
   handshake answers `initialize` in under a second and dials Live lazily on the
   first tool call, so client startup is never blocked.
@@ -375,7 +375,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 | Session & transport | 61 | playback, tempo, loop, scenes, record, quantization settings |
 | Clips | 56 | create / edit / fire, notes, warp modes, quantize, launch modes |
 | M4L bridge | 40 | hidden device params, rack chains, batch set, chunked discovery |
-| Tracks | 29 | create, route, group, freeze, arm, color, fold |
+| Tracks | 30 | create, route, group, freeze, arm, color, fold, find by name |
 | Presets & templates | 32 | reverb / delay / comp / EQ, session / track / device templates |
 | Setlist & clock | 24 | song lists, transitions, countdowns and timers |
 | Creative & grid | 19 | progressions, drum patterns, Euclidean rhythms, polyrhythms |
@@ -409,7 +409,7 @@ Plus the headline tools that don't fit a category:
 
 *Counts are the main tool areas from a `tools/list` snapshot — plus the headline
 tools below and the audio-analysis / producer / autopilot tooling, they make up the
-495 operations. The grid is a map, not an exhaustive inventory; the full list is
+498 operations. The grid is a map, not an exhaustive inventory; the full list is
 [docs/FEATURES.md](docs/FEATURES.md).*
 
 ---
@@ -656,7 +656,7 @@ practice.
 
 | | |
 |---|---|
-| [docs/FEATURES.md](docs/FEATURES.md) | All 496 tools, organised by what they do |
+| [docs/FEATURES.md](docs/FEATURES.md) | All 498 tools, organised by what they do |
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Full install guide |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Protocol and threading design |
 | [docs/BRIDGE-DIAGRAMS.md](docs/BRIDGE-DIAGRAMS.md) | Five visual diagrams, in plain language |

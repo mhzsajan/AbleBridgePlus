@@ -224,6 +224,148 @@ def register_tools(mcp):
         })
 
     @mcp.tool()
+    @_tool_handler("verifying output routing against preset")
+    def verify_output_routing_profile(ctx: Context, name: str) -> str:
+        """Compare the Live set's CURRENT output routing with a saved preset.
+
+        Strictly read-only: never changes any routing. Reports which tracks
+        match the preset (by index), which differ (expected vs actual output
+        type/channel), which preset tracks are missing from Live, which Live
+        tracks are not in the preset, and whether the master output matches.
+
+        Parameters:
+        - name: saved preset name to compare against (e.g. 'pc' or 'wing')
+        """
+        name = _valid_name(name)
+        with _lock:
+            store = _load_store()
+            preset = store["presets"].get(name)
+        if not preset:
+            return json.dumps({
+                "status": "error",
+                "message": "Output routing preset '{0}' not found.".format(name),
+            })
+
+        ableton = get_ableton_connection()
+        try:
+            live_tracks, read_errors = _capture(ableton)
+        except Exception as e:
+            return json.dumps({
+                "status": "error",
+                "message": "Could not read current output routing: {0}".format(e),
+            })
+        actual_master, master_error = _capture_master(ableton)
+
+        live_by_index = {t["index"]: t for t in live_tracks}
+        preset_entries = preset.get("tracks", [])
+        preset_by_index = {}
+        for entry in preset_entries:
+            idx = entry.get("index") if isinstance(entry, dict) else None
+            if isinstance(idx, int):
+                preset_by_index[idx] = entry
+
+        matched = 0
+        mismatches: List[Dict[str, Any]] = []
+        missing_in_live: List[Dict[str, Any]] = []
+        for idx in sorted(preset_by_index):
+            entry = preset_by_index[idx]
+            expected = {
+                "output_type": entry.get("output_type"),
+                "output_channel": _norm_channel(entry.get("output_channel")),
+            }
+            live = live_by_index.get(idx)
+            if live is None:
+                missing_in_live.append({
+                    "index": idx,
+                    "name": entry.get("name"),
+                    "expected": expected,
+                })
+                continue
+            actual = {
+                "output_type": live.get("output_type"),
+                "output_channel": _norm_channel(live.get("output_channel")),
+            }
+            if (actual["output_type"] == expected["output_type"]
+                    and (expected["output_channel"] is None
+                         or actual["output_channel"] == expected["output_channel"])):
+                matched += 1
+            else:
+                mismatches.append({
+                    "index": idx,
+                    "name": live.get("name") or entry.get("name"),
+                    "expected": expected,
+                    "actual": actual,
+                })
+
+        not_in_preset: List[Dict[str, Any]] = []
+        for t in live_tracks:
+            if t["index"] not in preset_by_index:
+                not_in_preset.append({
+                    "index": t["index"],
+                    "name": t.get("name"),
+                    "actual": {
+                        "output_type": t.get("output_type"),
+                        "output_channel": _norm_channel(t.get("output_channel")),
+                    },
+                })
+
+        master_expected = None
+        master_info = preset.get("master")
+        if isinstance(master_info, dict) and master_info.get("output_type"):
+            master_expected = {
+                "output_type": master_info.get("output_type"),
+                "output_channel": _norm_channel(master_info.get("output_channel")),
+            }
+        if master_expected is None:
+            master_cmp: Dict[str, Any] = {
+                "expected": None,
+                "actual": actual_master,
+                "match": None,
+                "note": "preset has no master routing entry; master not checked",
+            }
+            master_ok = True
+        else:
+            if master_error or actual_master is None:
+                master_match = False
+                master_cmp = {
+                    "expected": master_expected,
+                    "actual": actual_master,
+                    "match": False,
+                }
+                if master_error:
+                    master_cmp["error"] = master_error
+            else:
+                master_match = (
+                    actual_master.get("output_type") == master_expected["output_type"]
+                    and (master_expected["output_channel"] is None
+                         or actual_master.get("output_channel")
+                         == master_expected["output_channel"]))
+                master_cmp = {
+                    "expected": master_expected,
+                    "actual": actual_master,
+                    "match": master_match,
+                }
+            master_ok = master_match
+
+        ok = bool(
+            not mismatches and not missing_in_live and not not_in_preset
+            and not read_errors and master_ok
+        )
+        return json.dumps({
+            "status": "ok",
+            "ok": ok,
+            "preset": name,
+            "track_count": len(live_tracks),
+            "preset_track_count": len(preset_entries),
+            "matched": matched,
+            "mismatches": mismatches,
+            "missing_in_live": missing_in_live,
+            "not_in_preset": not_in_preset,
+            "master": master_cmp,
+            "read_errors": read_errors,
+        })
+
+    @mcp.tool()
     @_tool_handler("applying output routing preset")
     def apply_output_preset(ctx: Context, name: str,
                             dry_run: bool = True) -> str:
