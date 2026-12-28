@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`save_song`**: Live's Python API has no `Song.save()` (Live 12.4.2 raised
+  AttributeError); the remote handler now fails honestly and tells the user to use
+  File > Save / Ctrl+S / Cmd+S (no UI automation).
+- **Playback position units docs**: `set_playback_position` / `set_song_time` docs and
+  responses now state **seconds** (`current_song_time`), matching the real handler
+  (verified live on Live 12.4.2).
+- **state cache**: cached `last_updated` is restored as a datetime (ISO string no
+  longer crashes `get_state()` after restart; malformed timestamps ignored).
+- **preflight**: TCP ECONNREFUSED no longer marks UDP-only OSC/NDI endpoints
+  unreachable by itself (route failures / UDP evidence decide).
+- **mixer**: `set_mixer` rejects unsupported master pan/mute/solo instead of silently
+  succeeding; all params validated before any write (no partial writes).
+- **workflows**: `batch_set_mixer` uses the right keys/commands for return tracks and
+  rejects master pan/mute/solo; `setup_send_return` loads/renames on the return track
+  and sets the correct send index.
+- **validation**: numeric validators reject NaN/inf/bool; automation points validated
+  and actually sent normalised; curves validate type/point count before round-trips.
+- **clips/automation**: normalized notes are sent; `add_notes_extended` validates
+  nested fields (negative times, zero/NaN durations, out-of-range probability etc.).
+- **sweep harness**: default-deny non-read-only tools unless `--write`; rollback/restore
+  marked destructive; stale SAFE_ARGS fixed.
+- **docs/FEATURES.md**: generator stamps the real release version instead of v0.5.0.
+
 ## [0.10.0] - 2026-12-28
 
 ### Added
