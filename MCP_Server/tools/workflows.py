@@ -137,8 +137,9 @@ def register_tools(mcp):
         """
         _validate_index(track_index, "track_index")
         _validate_index(clip_index, "clip_index")
-        _validate_notes(notes)
-        if not isinstance(length, (int, float)) or length <= 0:
+        notes = _validate_notes(notes)
+        if (not isinstance(length, (int, float)) or isinstance(length, bool)
+                or length <= 0):
             raise ValueError(f"length must be a positive number, got {length}")
 
         ableton = get_ableton_connection()
@@ -197,40 +198,47 @@ def register_tools(mcp):
         - send_level: Send level for source tracks (0.0 to 1.0, default 0.5)
         """
         _validate_range(send_level, "send_level", 0.0, 1.0)
+        if source_tracks is not None:
+            if not isinstance(source_tracks, list):
+                raise ValueError("source_tracks must be a list of track indices")
+            for i, track_idx in enumerate(source_tracks):
+                _validate_index(track_idx, f"source_tracks[{i}]")
         ableton = get_ableton_connection()
 
-        # Step 1: Create return track
+        # Step 1: Create return track (this command returns its index).
         result = ableton.send_command("create_return_track")
         return_idx = result.get("index", 0)
 
-        # Step 2: Load effect
+        # Step 2: Load effect ON THE RETURN TRACK. load_instrument_or_effect
+        # ignores track_type and targets song.tracks (a regular track!), so
+        # using it here silently loaded the effect on the wrong track. The
+        # remote script has a dedicated load_device_on_return command.
         uri = resolve_device_uri(effect_name)
         try:
-            ableton.send_command("load_instrument_or_effect", {
-                "track_index": return_idx,
-                "uri": uri,
-                "track_type": "return",
+            ableton.send_command("load_device_on_return", {
+                "return_index": return_idx,
+                "item_uri": uri,
             })
         except Exception as e:
             logger.warning("Failed to load effect '%s' on return: %s", effect_name, e)
 
-        # Step 3: Name the return track
+        # Step 3: Name the RETURN track. set_track_name also only addresses
+        # regular tracks; rename_return is the return-specific command.
         name = return_name or effect_name
         try:
-            ableton.send_command("set_track_name", {
-                "track_index": return_idx,
+            ableton.send_command("rename_return", {
+                "return_index": return_idx,
                 "name": name,
-                "track_type": "return",
             })
         except Exception as e:
-            logger.debug("set_track_name (return) failed: %s", e)
+            logger.debug("rename_return failed: %s", e)
 
-        # Step 4: Set send levels on source tracks
+        # Step 4: Set send levels on source tracks. A track's send array has one
+        # entry per return track in return-track order, so the new return's
+        # index IS the send index.
         sends_set = 0
         if source_tracks:
-            # Need to figure out which send index this new return is
-            returns_info = ableton.send_command("get_return_tracks")
-            send_index = len(returns_info.get("tracks", [])) - 1  # new return is last
+            send_index = return_idx
             for track_idx in source_tracks:
                 try:
                     ableton.send_command("set_track_send", {
@@ -351,15 +359,30 @@ def register_tools(mcp):
 
             track_idx = setting["track_index"]
             track_type = setting.get("track_type", "track")
+            if track_type not in ("track", "return", "master"):
+                errors.append({
+                    "index": i,
+                    "error": "track_type must be 'track', 'return', or 'master'",
+                })
+                continue
+            if track_type != "master":
+                try:
+                    _validate_index(track_idx, "track_index")
+                except ValueError as e:
+                    errors.append({"index": i, "error": str(e)})
+                    continue
 
             if "volume" in setting:
                 try:
-                    cmd = {"set_track_volume": "track", "set_return_track_volume": "return", "set_master_volume": "master"}
+                    _validate_range(setting["volume"], "volume", 0.0, 1.0)
                     if track_type == "master":
-                        ableton.send_command("set_master_volume", {"volume": setting["volume"]})
+                        ableton.send_command("set_master_volume", {
+                            "volume": setting["volume"],
+                        })
                     elif track_type == "return":
                         ableton.send_command("set_return_track_volume", {
-                            "track_index": track_idx, "volume": setting["volume"]
+                            "return_track_index": track_idx,
+                            "volume": setting["volume"],
                         })
                     else:
                         ableton.send_command("set_track_volume", {
@@ -371,9 +394,12 @@ def register_tools(mcp):
 
             if "pan" in setting:
                 try:
+                    if track_type == "master":
+                        raise ValueError("pan is not available on the master track")
+                    _validate_range(setting["pan"], "pan", -1.0, 1.0)
                     if track_type == "return":
                         ableton.send_command("set_return_track_pan", {
-                            "track_index": track_idx, "pan": setting["pan"]
+                            "return_track_index": track_idx, "pan": setting["pan"]
                         })
                     else:
                         ableton.send_command("set_track_pan", {
@@ -385,9 +411,13 @@ def register_tools(mcp):
 
             if "mute" in setting:
                 try:
+                    if track_type == "master":
+                        raise ValueError("mute is not available on the master track")
+                    if not isinstance(setting["mute"], bool):
+                        raise ValueError("mute must be a boolean")
                     if track_type == "return":
                         ableton.send_command("set_return_track_mute", {
-                            "track_index": track_idx, "mute": setting["mute"]
+                            "return_track_index": track_idx, "mute": setting["mute"]
                         })
                     else:
                         ableton.send_command("set_track_mute", {
@@ -399,9 +429,13 @@ def register_tools(mcp):
 
             if "solo" in setting:
                 try:
+                    if track_type == "master":
+                        raise ValueError("solo is not available on the master track")
+                    if not isinstance(setting["solo"], bool):
+                        raise ValueError("solo must be a boolean")
                     if track_type == "return":
                         ableton.send_command("set_return_track_solo", {
-                            "track_index": track_idx, "solo": setting["solo"]
+                            "return_track_index": track_idx, "solo": setting["solo"]
                         })
                     else:
                         ableton.send_command("set_track_solo", {

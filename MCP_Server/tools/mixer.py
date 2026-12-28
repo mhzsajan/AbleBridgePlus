@@ -443,14 +443,31 @@ def register_tools(mcp):
         if track_type not in ("track", "return", "master"):
             raise ValueError("track_type must be 'track', 'return', or 'master'")
 
+        # The master track only exposes a volume fader in Live. Silently
+        # skipping pan/mute/solo while reporting them as changed was a lie.
+        if track_type == "master":
+            unsupported = [name for name, value in
+                           (("pan", pan), ("mute", mute), ("solo", solo))
+                           if value is not None]
+            if unsupported:
+                raise ValueError(
+                    "master track does not support {0}; only volume can be "
+                    "set on the master".format(", ".join(unsupported)))
+
         if track_type != "master":
             _validate_index(track_index, "track_index")
+
+        # Validate every parameter BEFORE sending any command, so an invalid
+        # later argument cannot leave an earlier one half-applied.
+        if volume is not None:
+            _validate_range(volume, "volume", 0.0, 1.0)
+        if pan is not None:
+            _validate_range(pan, "pan", -1.0, 1.0)
 
         ableton = get_ableton_connection()
         changes = []
 
         if volume is not None:
-            _validate_range(volume, "volume", 0.0, 1.0)
             if track_type == "master":
                 ableton.send_command("set_master_volume", {"volume": volume})
             elif track_type == "return":
@@ -464,12 +481,11 @@ def register_tools(mcp):
             changes.append(f"volume={volume}")
 
         if pan is not None:
-            _validate_range(pan, "pan", -1.0, 1.0)
             if track_type == "return":
                 ableton.send_command("set_return_track_pan", {
                     "return_track_index": track_index, "pan": pan
                 })
-            elif track_type == "track":
+            else:
                 ableton.send_command("set_track_pan", {
                     "track_index": track_index, "pan": pan
                 })
@@ -480,7 +496,7 @@ def register_tools(mcp):
                 ableton.send_command("set_return_track_mute", {
                     "return_track_index": track_index, "mute": mute
                 })
-            elif track_type == "track":
+            else:
                 ableton.send_command("set_track_mute", {
                     "track_index": track_index, "mute": mute
                 })
@@ -491,7 +507,7 @@ def register_tools(mcp):
                 ableton.send_command("set_return_track_solo", {
                     "return_track_index": track_index, "solo": solo
                 })
-            elif track_type == "track":
+            else:
                 ableton.send_command("set_track_solo", {
                     "track_index": track_index, "solo": solo
                 })

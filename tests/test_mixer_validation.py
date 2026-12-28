@@ -309,5 +309,84 @@ def test_track_delay_probe_suppresses_error_log(monkeypatch, caplog):
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
+# ---------------------------------------------------------------------------
+# set_mixer: validate everything before writing; never report no-ops
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("param,value", [
+    ("pan", 0.25), ("mute", True), ("solo", True),
+])
+def test_set_mixer_rejects_unsupported_master_params_without_writing(
+        monkeypatch, param, value):
+    fake = _FakeAbleton()
+    tools = _load_tools(monkeypatch, fake)
+
+    payload = json.loads(_run(tools["set_mixer"], track_index=0,
+                              track_type="master", **{param: value}))
+
+    assert payload["status"] == "error"
+    assert "master" in payload["message"]
+    assert param in payload["message"]
+    assert fake.commands() == [], "rejected master parameter still wrote"
+
+
+def test_set_mixer_master_volume_still_works(monkeypatch):
+    fake = _FakeAbleton({"set_master_volume": lambda p: {"volume": p["volume"]}})
+    tools = _load_tools(monkeypatch, fake)
+
+    payload = json.loads(_run(tools["set_mixer"], track_index=0,
+                              track_type="master", volume=0.5))
+
+    assert payload["status"] == "ok"
+    assert "volume=0.5" in payload["message"]
+    assert fake.calls == [("set_master_volume", {"volume": 0.5})]
+
+
+def test_set_mixer_validates_all_params_before_sending_any(monkeypatch):
+    """An invalid later argument must not leave the volume half-applied."""
+    fake = _FakeAbleton()
+    tools = _load_tools(monkeypatch, fake)
+
+    payload = json.loads(_run(tools["set_mixer"], track_index=0,
+                              volume=0.5, pan=2.0))
+
+    assert payload["status"] == "error"
+    assert "pan" in payload["message"]
+    assert fake.commands() == [], "mutated volume before rejecting bad pan"
+
+
+def test_set_mixer_return_track_uses_return_track_index(monkeypatch):
+    fake = _FakeAbleton({"set_return_track_volume": lambda p: {},
+                         "set_return_track_pan": lambda p: {},
+                         "set_return_track_mute": lambda p: {}})
+    tools = _load_tools(monkeypatch, fake)
+
+    payload = json.loads(_run(tools["set_mixer"], track_index=1,
+                              track_type="return", volume=0.4,
+                              pan=-0.5, mute=True))
+
+    assert payload["status"] == "ok"
+    assert ("set_return_track_volume",
+            {"return_track_index": 1, "volume": 0.4}) in fake.calls
+    assert ("set_return_track_pan",
+            {"return_track_index": 1, "pan": -0.5}) in fake.calls
+    assert ("set_return_track_mute",
+            {"return_track_index": 1, "mute": True}) in fake.calls
+    assert not any(cmd == "set_track_volume" for cmd in fake.commands())
+
+
+def test_set_mixer_rejects_unknown_track_type(monkeypatch):
+    fake = _FakeAbleton()
+    tools = _load_tools(monkeypatch, fake)
+
+    payload = json.loads(_run(tools["set_mixer"], track_index=0,
+                              track_type="bus", volume=0.5))
+
+    assert payload["status"] == "error"
+    assert "track_type" in payload["message"]
+    assert fake.commands() == []
+
+
 if __name__ == "__main__":
     pytest.main([__file__])
