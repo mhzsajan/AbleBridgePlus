@@ -7,7 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`verify_output_routing_profile(name)`** - read-only comparison of the live set's
+  current per-track and master output routing against a saved preset (`pc`, `wing`,
+  ...). Reports `ok`, `matched`, `mismatches` with expected vs actual values,
+  `missing_in_live`, `not_in_preset`, and a `master` comparison; never writes.
+- **`find_track(name, exact=False)`** - read-only name search across regular, return
+  and master tracks (case-insensitive substring by default, full-name match with
+  `exact=True`). Returns matches with current indices plus `is_group` / `is_return`
+  / `is_master` flags, useful because indices shift after set edits.
+
 ### Fixed
+- **`create_named_locator` beat/seconds mix-up**: the remote handler assigned the
+  beat number directly to `song.current_song_time` (seconds), so locators landed in
+  the wrong place whenever tempo != 60 BPM. It now converts the beat through
+  `song.jump_by(beat)` from the song start (tempo-map aware), creates/renames the cue
+  at the resulting seconds position, reports `position_seconds`, and restores the
+  original playhead on exit (best effort).
 - **`save_song`**: Live's Python API has no `Song.save()` (Live 12.4.2 raised
   AttributeError); the remote handler now fails honestly and tells the user to use
   File > Save / Ctrl+S / Cmd+S (no UI automation).

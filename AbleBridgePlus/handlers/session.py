@@ -1782,9 +1782,15 @@ def create_named_locator(song, beat, name, ctrl=None):
     points from a control surface - that is reported honestly via ``renamed``
     / ``error`` instead of raising, so the locator still exists even when the
     name did not stick.
+
+    ``Song.current_song_time`` is SECONDS, while ``beat`` is a musical beat.
+    The playhead is moved with ``song.jump_by(beat)`` from the song start,
+    which follows the song's tempo map, and then the resulting seconds value
+    is used for the cue. The original playhead position is restored on exit.
     """
     result = {"beat": None, "name": None, "created": False,
-              "renamed": False, "position": None, "error": None}
+              "renamed": False, "position": None, "position_seconds": None,
+              "error": None}
     try:
         target = max(0.0, float(beat))
         label = str(name)
@@ -1794,6 +1800,7 @@ def create_named_locator(song, beat, name, ctrl=None):
         result["error"] = "Invalid beat/name: {0}".format(e)
         return result
 
+    original_position = None
     try:
         def _cue_times(cues):
             times = []
@@ -1807,8 +1814,14 @@ def create_named_locator(song, beat, name, ctrl=None):
         before = _cue_points_safe(song)
         before_times = set(_cue_times(before))
 
-        # 1) move the playhead (same primitive as set_song_time)
-        song.current_song_time = target
+        # 1) convert the requested beat to seconds under the song's tempo map.
+        #    Song.current_song_time is in seconds; jump_by() moves by beats.
+        original_position = float(song.current_song_time)
+        song.current_song_time = 0.0
+        song.jump_by(target)
+        target_seconds = float(song.current_song_time)
+        result["position"] = target_seconds
+        result["position_seconds"] = target_seconds
         # 2) create (or toggle) a cue at the playhead
         song.set_or_delete_cue()
 
@@ -1819,7 +1832,6 @@ def create_named_locator(song, beat, name, ctrl=None):
             result["error"] = (
                 "A cue already existed at beat {0}; set_or_delete_cue() "
                 "removed it instead of creating one".format(target))
-            result["position"] = float(song.current_song_time)
             return result
 
         # Identify the new cue by a beat time that was not present before.
@@ -1837,11 +1849,9 @@ def create_named_locator(song, beat, name, ctrl=None):
         if new_idx is None:
             result["error"] = ("No new cue point appeared at beat {0}; "
                                "Live may not have created one".format(target))
-            result["position"] = float(song.current_song_time)
             return result
 
         result["created"] = True
-        result["position"] = float(song.current_song_time)
         result["index"] = new_idx
 
         # 3) try to rename the newly created cue (best effort, read back).
@@ -1866,6 +1876,16 @@ def create_named_locator(song, beat, name, ctrl=None):
         if ctrl:
             ctrl.log_message("Error creating named locator: " + str(e))
         return result
+    finally:
+        # Best effort: put the playhead back where the operator left it.
+        if original_position is not None:
+            try:
+                song.current_song_time = original_position
+            except Exception as restore_error:
+                if ctrl:
+                    ctrl.log_message(
+                        "Could not restore playhead after create_named_locator: "
+                        + str(restore_error))
 
 
 def probe_vsync_surface(song, ctrl=None):

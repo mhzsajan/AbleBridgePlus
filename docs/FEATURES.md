@@ -1,13 +1,13 @@
 # AbleBridgePlus — Complete Feature & Tool Reference
 
-**496 tools** available to your AI client, grouped by what they do. Everything below is callable through chat — e.g. *"run the doctor"* or *"build a song skeleton in F# minor"*.
+**498 tools** available to your AI client, grouped by what they do. Everything below is callable through chat — e.g. *"run the doctor"* or *"build a song skeleton in F# minor"*.
 
 > Generated from the server's live `tools/list` output (v0.10.0). Names are the exact tool identifiers your AI sees. Regenerate with `python scripts/gen_features.py`.
 
 ## Contents
 
 - [Session, Transport & Global](#session-transport-and-global) — 53
-- [Tracks](#tracks) — 54
+- [Tracks](#tracks) — 55
 - [Clips — Session & MIDI](#clips-—-session-and-midi) — 40
 - [Clips — Warp, Loop & Playback](#clips-—-warp-loop-and-playback) — 35
 - [Arrangement View](#arrangement-view) — 30
@@ -15,7 +15,7 @@
 - [Devices & Parameters](#devices-and-parameters) — 15
 - [Max for Live Bridge (optional)](#max-for-live-bridge-optional) — 10
 - [Mixer](#mixer) — 9
-- [Output Routing](#output-routing) — 5
+- [Output Routing](#output-routing) — 6
 - [Browser, Search & Plugins](#browser-search-and-plugins) — 17
 - [Creative & Generative](#creative-and-generative) — 24
 - [AI Music Toolkit](#ai-music-toolkit) — 5
@@ -42,11 +42,11 @@
 
 `get_session_info` | `get_song_info` | `get_song_transport` | `get_song_length` | `get_song_data` | `set_song_data` | `get_song_settings` | `set_song_settings` | `get_song_scale` | `set_song_scale` | `get_all_scales` | `detect_scale` | `detect_chord` | `set_tempo` | `nudge_tempo` | `tap_tempo` | `start_playback` | `stop_playback` | `continue_playing` | `set_song_time` | `set_playback_position` | `navigate_playback` | `set_song_loop` | `get_loop_info` | `set_metronome` | `set_session_record` | `trigger_session_record` | `get_recording_status` | `set_arrangement_overdub` | `start_arrangement_recording` | `stop_arrangement_recording` | `set_punch_recording` | `undo` | `redo` | `end_undo_step` | `re_enable_automation` | `get_ableton_version` | `get_server_capabilities` | `get_full_session_state` | `get_song_file_path` | `get_song_timings` | `get_beat_time` | `get_property_changes` | `get_count_in_duration` | `set_draw_mode` | `set_follow_song` | `zoom_scroll_view` | `set_view` | `get_view_state` | `get_selection_state` | `get_link_status` | `set_link_enabled` | `get_current_song`
 
-## Tracks (54)
+## Tracks (55)
 
 *Create, organize, route, freeze and inspect tracks — including sidechain and sends setup.*
 
-`create_midi_track` | `create_audio_track` | `create_return_track` | `create_instrument_track` | `create_drum_track` | `delete_track` | `duplicate_track` | `group_tracks` | `get_track_info` | `get_all_tracks_info` | `get_return_tracks` | `get_return_tracks_info` | `get_return_track_info` | `get_master_track_info` | `set_track_name` | `set_track_color` | `set_track_arm` | `arm_track` | `disarm_track` | `set_implicit_arm` | `set_track_monitoring` | `set_track_routing` | `get_track_routing` | `delete_return_track` | `freeze_track` | `unfreeze_track` | `smart_freeze` | `set_track_fold` | `set_track_collapse` | `select_track` | `set_track_delay` | `get_track_delay` | `get_track_data` | `set_track_data` | `set_track_send` | `setup_send_return` | `set_sidechain_routing` | `get_routing_presets_list` | `load_routing_preset` | `save_routing_preset` | `get_track_meters` | `get_track_spectrum` | `get_peak_levels` | `get_audio_levels` | `get_take_lanes` | `create_take_lane` | `get_take_lanes_m4l` | `get_split_stereo` | `set_split_stereo` | `set_split_stereo_pan` | `set_panning_mode` | `set_cue_volume` | `get_track_devices` | `set_track_volume`
+`create_midi_track` | `create_audio_track` | `create_return_track` | `create_instrument_track` | `create_drum_track` | `delete_track` | `duplicate_track` | `group_tracks` | `get_track_info` | `get_all_tracks_info` | `find_track` | `get_return_tracks` | `get_return_tracks_info` | `get_return_track_info` | `get_master_track_info` | `set_track_name` | `set_track_color` | `set_track_arm` | `arm_track` | `disarm_track` | `set_implicit_arm` | `set_track_monitoring` | `set_track_routing` | `get_track_routing` | `delete_return_track` | `freeze_track` | `unfreeze_track` | `smart_freeze` | `set_track_fold` | `set_track_collapse` | `select_track` | `set_track_delay` | `get_track_delay` | `get_track_data` | `set_track_data` | `set_track_send` | `setup_send_return` | `set_sidechain_routing` | `get_routing_presets_list` | `load_routing_preset` | `save_routing_preset` | `get_track_meters` | `get_track_spectrum` | `get_peak_levels` | `get_audio_levels` | `get_take_lanes` | `create_take_lane` | `get_take_lanes_m4l` | `get_split_stereo` | `set_split_stereo` | `set_split_stereo_pan` | `set_panning_mode` | `set_cue_volume` | `get_track_devices` | `set_track_volume`
 
 ## Clips — Session & MIDI (40)
 
@@ -90,11 +90,11 @@
 
 `set_mixer` | `batch_set_mixer` | `get_chain_mixing` | `set_chain_mixing` | `set_crossfader` | `get_crossfader` | `set_crossfade_assign` | `analyze_session` | `get_playing_clips`
 
-## Output Routing (5)
+## Output Routing (6)
 
 *Snapshot, apply and inspect whole-set audio output routing — dry-run by default, so a wrong preset can't leave the desk silent.*
 
-`get_current_output_routing` | `save_output_preset` | `apply_output_preset` | `list_output_presets` | `delete_output_preset`
+`get_current_output_routing` | `save_output_preset` | `apply_output_preset` | `verify_output_routing_profile` | `list_output_presets` | `delete_output_preset`
 
 ## Browser, Search & Plugins (17)
 

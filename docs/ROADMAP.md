@@ -1,6 +1,6 @@
 # AbleBridgePlus — Roadmap
 
-> Living document. Updated after each release. Current version: **v0.10.0** (496 tools).
+> Living document. Updated after each release. Current version: **v0.10.0** (498 tools).
 
 ## Where the project is
 

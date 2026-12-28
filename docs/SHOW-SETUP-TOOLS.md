@@ -61,6 +61,7 @@ one track at a time.
 | `save_output_preset` | `(name: str, description: str = "", overwrite: bool = False)` | Capture all tracks' output type/channel into a named preset |
 | `list_output_presets` | `()` | List saved presets with track counts |
 | `apply_output_preset` | `(name: str, dry_run: bool = True)` | Preview or apply + verify a preset |
+| `verify_output_routing_profile` | `(name: str)` | Read-only compare of current routing against a preset (tracks + master) |
 | `delete_output_preset` | `(name: str)` | Remove a preset |
 
 Presets live in one file shared by the MCP tools and the in-Live OSC listener.
