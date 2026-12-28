@@ -117,7 +117,7 @@ def get_song_transport(song, ctrl=None):
 
 
 def set_song_time(song, time, ctrl=None):
-    """Set the arrangement playhead position."""
+    """Set the arrangement playhead position in seconds (current_song_time)."""
     try:
         target = max(0.0, float(time))
         song.current_song_time = target
@@ -229,7 +229,7 @@ def set_loop_length(song, length, ctrl=None):
 
 
 def set_playback_position(song, position, ctrl=None):
-    """Set the playback position."""
+    """Set the playback position in seconds (current_song_time is seconds)."""
     try:
         song.current_song_time = max(0.0, float(position))
         return {"current_song_time": song.current_song_time}
@@ -1923,16 +1923,18 @@ def probe_vsync_surface(song, ctrl=None):
 
 
 def save_song(song, ctrl=None):
-    """Save the current Live set to disk (File > Save)."""
-    try:
-        song.save()
-        path = None
-        try:
-            path = song.get_data("Live_Set_path") or None
-        except Exception:
-            pass
-        return {"saved": True}
-    except Exception as e:
-        if ctrl:
-            ctrl.log_message("Error saving song: " + str(e))
-        raise
+    """Report honestly that Live's Python API cannot save the set.
+
+    Live's LOM has no ``Song.save()`` (nor ``is_dirty``); calling it raised
+    ``AttributeError: 'Song' object has no attribute 'save'`` on Live 12.4.2.
+    Saving is a UI action only (File > Save / Ctrl+S / Cmd+S).
+    NotImplementedError is a RuntimeError, so the control surface forwards
+    this message to the client instead of a generic internal error.
+    """
+    message = (
+        "Live's Python API cannot save the Live set (Song has no save() "
+        "method). Save manually in Live: File > Save, or press Ctrl+S "
+        "(Windows/Linux) / Cmd+S (macOS).")
+    if ctrl:
+        ctrl.log_message("save_song: " + message)
+    raise NotImplementedError(message)

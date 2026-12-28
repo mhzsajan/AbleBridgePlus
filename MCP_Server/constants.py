@@ -312,7 +312,6 @@ TIER_2_COMMANDS: frozenset = frozenset([
     "arm_track", "disarm_track",
     "start_arrangement_recording", "stop_arrangement_recording",
     "set_loop_start", "set_loop_end", "set_loop_length", "set_playback_position",
-    "save_song",
 ])
 
 # Combined set of all modifying commands (union of all tiers)
@@ -328,6 +327,9 @@ READ_ONLY_COMMANDS: frozenset = frozenset([
     "probe_midi_cc_envelope_surface",
     # v0.9.1: read-only dir() introspection of whitelisted LOM roots
     "probe_lom_capability",
+    # Live's LOM has no Song.save(); the handler fails fast with guidance and
+    # performs no mutation, so it is routed as a read-only command.
+    "save_song",
 ])
 
 # Per-command timeout overrides for legitimately slow operations.

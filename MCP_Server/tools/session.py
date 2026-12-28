@@ -152,14 +152,15 @@ def register_tools(mcp):
     def set_song_time(ctx: Context, time: float) -> str:
         """
         Set the playback position (arrangement playhead). Moves the playhead
-        to the specified beat position.
+        to the specified position in seconds (Live's Song.current_song_time
+        is in seconds, not beats).
 
         Parameters:
-        - time: The position in beats to jump to (0.0 = start of song)
+        - time: The position in seconds to jump to (0.0 = start of song)
         """
         ableton = get_ableton_connection()
         ableton.send_command("set_song_time", {"time": time})
-        return f"Playhead set to beat {time}"
+        return f"Playhead set to {time} seconds"
 
     @mcp.tool()
     @_tool_handler("setting song loop")
@@ -737,13 +738,18 @@ def register_tools(mcp):
     @mcp.tool()
     @_tool_handler("setting playback position")
     def set_playback_position(ctx: Context, position: float) -> str:
-        """Jump the playback position to a specific beat in the arrangement.
+        """Jump the arrangement playhead to a specific time in SECONDS.
+
+        Live's Song.current_song_time (which the remote handler assigns
+        directly) is in seconds, not beats, so this value is seconds too.
 
         Parameters:
-        - position: The target position in beats (e.g. 0.0 = bar 1, 4.0 = bar 2 in 4/4)
+        - position: The target position in seconds (0.0 = start of song;
+          e.g. 12.5 = 12.5 seconds into the arrangement)
         """
-        if not isinstance(position, (int, float)) or position < 0:
+        if (isinstance(position, bool) or not isinstance(position, (int, float))
+                or position < 0):
             raise ValueError("position must be a non-negative number")
         ableton = get_ableton_connection()
         ableton.send_command("set_playback_position", {"position": position})
-        return f"Set playback position to beat {position}"
+        return f"Set playback position to {position} seconds"
