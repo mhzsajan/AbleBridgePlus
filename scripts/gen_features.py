@@ -17,6 +17,7 @@ piling it into an "Everything Else" section — that is how the category mapping
 rotted last time.
 """
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -382,6 +383,19 @@ def _anchor(gname):
                 .replace("(", "").replace(")", "").replace(" ", "-")
 
 
+def _current_version():
+    """Read the release version from MCP_Server/version.py without importing it."""
+    path = os.path.join(ROOT, "MCP_Server", "version.py")
+    try:
+        with open(path, encoding="utf-8") as f:
+            match = re.search(r'^__version__\s*=\s*"([^"]+)"', f.read(), re.M)
+        if match:
+            return match.group(1)
+    except OSError:
+        pass
+    return "unknown"
+
+
 def render(sections, total):
     """Build the FEATURES.md body for already-categorised sections."""
     lines = []
@@ -390,9 +404,10 @@ def render(sections, total):
         f"**{total} tools** available to your AI client, grouped by what they do. "
         "Everything below is callable through chat — e.g. *\"run the doctor\"* or "
         "*\"build a song skeleton in F# minor\"*.\n")
-    lines.append("> Generated from the server's live `tools/list` output (v0.5.0). "
-                 "Names are the exact tool identifiers your AI sees. "
-                 "Regenerate with `python scripts/gen_features.py`.\n")
+    lines.append(
+        f"> Generated from the server's live `tools/list` output "
+        f"(v{_current_version()}). Names are the exact tool identifiers your AI "
+        f"sees. Regenerate with `python scripts/gen_features.py`.\n")
 
     lines.append("## Contents\n")
     for gname, items in sections.items():

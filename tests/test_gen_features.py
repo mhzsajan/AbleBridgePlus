@@ -124,3 +124,13 @@ def test_render_has_no_catch_all_section(gen, tools):
     headers = [line for line in document.splitlines() if line.startswith("## ")]
     assert headers[0] == "## Contents"
     assert len(headers) == len(sections) + 1
+
+
+def test_render_stamps_the_current_release_version(gen, tools):
+    """The header used to be hardcoded to v0.5.0 forever."""
+    from MCP_Server.version import __version__
+
+    sections, _, _ = gen.categorize(tools)
+    document = gen.render(sections, len(tools))
+    assert f"(v{__version__})" in document
+    assert "v0.5.0" not in document
