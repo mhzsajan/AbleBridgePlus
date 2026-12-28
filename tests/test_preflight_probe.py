@@ -120,6 +120,22 @@ def test_silent_udp_service_is_unknown_not_reachable(monkeypatch):
     assert preflight.UNREACHABLE not in state
 
 
+def test_udp_only_service_is_not_called_unreachable_for_refusing_tcp(monkeypatch):
+    """A healthy UDP OSC/NDI service normally has no TCP listener.
+
+    TCP ECONNREFUSED only proves no TCP listener; silence to an unknown UDP
+    /ping proves nothing, so the verdict must be unknown, not unreachable.
+    """
+    _install_fake_socket(monkeypatch, tcp="refuse", udp="timeout")
+
+    state, reason = preflight._probe_endpoint("192.168.1.3", 2223, timeout=0.25)
+
+    assert state == preflight.UNKNOWN
+    assert "tcp refused" in reason
+    assert "no reply expected" in reason
+    assert state != preflight.UNREACHABLE
+
+
 def test_udp_reply_is_reachable(monkeypatch):
     sinks = _install_fake_socket(monkeypatch, tcp="refuse", udp="reply")
 

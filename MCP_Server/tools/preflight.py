@@ -129,10 +129,27 @@ for _errno_name, _errno_label in (
 
 _DEFINITIVE_UNREACHABLE_ERRNOS = frozenset(_UNREACHABLE_ERRNO_LABELS)
 
+# TCP refusal only proves there is no TCP *listener*. An OSC/NDI/Resolume-style
+# service may be UDP-only and perfectly alive, so on the TCP phase only
+# "the host/network has no route" is evidence of an unreachable endpoint.
+_TCP_UNREACHABLE_ERRNOS = frozenset(
+    getattr(errno, name) for name in ("EHOSTUNREACH", "ENETUNREACH")
+    if getattr(errno, name, None) is not None
+)
+
 
 def _os_error_is_unreachable(error: OSError) -> bool:
     """True when an OSError is evidence of an unreachable address."""
     return getattr(error, "errno", None) in _DEFINITIVE_UNREACHABLE_ERRNOS
+
+
+def _tcp_error_is_unreachable(error: OSError) -> bool:
+    """True when a TCP connect error proves the host/network is unreachable.
+
+    A TCP ECONNREFUSED is deliberately excluded: it proves only that nothing
+    listens on TCP, which is normal for a healthy UDP-only OSC service.
+    """
+    return getattr(error, "errno", None) in _TCP_UNREACHABLE_ERRNOS
 
 
 def _os_error_reason(phase: str, error: OSError) -> str:
@@ -240,12 +257,13 @@ def _probe_endpoint(host: str, port: int,
       OSC ``/ping`` on a *connected* UDP socket. With a connected socket the
       kernel turns an ICMP unreachable into ``ECONNREFUSED``/``EPIPE``, which
       is real evidence that nothing is listening.
-    * ``unreachable`` is reserved for positive evidence: a refusal/RST, or an
-      errno in ``_DEFINITIVE_UNREACHABLE_ERRNOS`` - on either phase -
-      meaning the kernel cannot route to the device (EHOSTUNREACH /
-      ENETUNREACH), the port is closed (ECONNREFUSED), or a connected UDP
-      socket already took an ICMP unreachable (EPIPE). A show rig that is not
-      even on this network is exactly what an operator needs to see.
+    * ``unreachable`` is reserved for positive evidence: on the UDP phase a
+      refusal/RST or an errno in ``_DEFINITIVE_UNREACHABLE_ERRNOS``, and on
+      the TCP phase only a routing failure (EHOSTUNREACH / ENETUNREACH).
+      A TCP ECONNREFUSED is NOT enough on its own: a healthy UDP-only OSC
+      service refuses TCP by design. A show rig that is not even on this
+      network (or whose UDP port explicitly returns ICMP unreachable) is
+      exactly what an operator needs to see.
     * Everything else degrades to ``unknown``: timeouts (ETIMEDOUT,
       socket.timeout, EAGAIN, EINPROGRESS), DNS failures, permission errors,
       a filtered port, or a service that simply ignores ``/ping``. ``unknown``
@@ -276,12 +294,12 @@ def _probe_endpoint(host: str, port: int,
             sock.connect(sockaddr)
             return REACHABLE, "tcp connect accepted"
         except ConnectionRefusedError:
-            definitive_negative = True
+            # No TCP listener; could still be a healthy UDP-only service.
             tcp_notes.append("tcp refused")
         except socket.timeout:
             tcp_notes.append("tcp timed out")
         except OSError as e:
-            if _os_error_is_unreachable(e):
+            if _tcp_error_is_unreachable(e):
                 definitive_negative = True
                 tcp_notes.append(_os_error_reason("tcp", e))
             else:
