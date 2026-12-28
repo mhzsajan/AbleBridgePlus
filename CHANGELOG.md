@@ -5,7 +5,7 @@ All notable changes to AbleBridgePlus will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.10.1] - 2026-12-28
+## [0.10.2] - 2026-12-28
 
 ### Added
 - **`verify_output_routing_profile(name)`** - read-only comparison of the live set's
@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `song.jump_by(beat)` from the song start (tempo-map aware), creates/renames the cue
   at the resulting seconds position, reports `position_seconds`, and restores the
   original playhead on exit (best effort).
+
+## [0.10.1] - 2026-12-28
+
+### Fixed
+
 - **`save_song`**: Live's Python API has no `Song.save()` (Live 12.4.2 raised
   AttributeError); the remote handler now fails honestly and tells the user to use
   File > Save / Ctrl+S / Cmd+S (no UI automation).
